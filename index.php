@@ -1,5 +1,24 @@
 <?php
 require_once __DIR__ . '/includes/db.php';
+require_once __DIR__ . '/includes/cache.php';
+require_once __DIR__ . '/includes/events.php';
+
+// 匿名 GET 页面缓存（Redis）。后台登录用户与申请结果页不做缓存。
+$page_cache_key = null;
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && empty($_GET['apply']) && !isset($_COOKIE['picker_admin'])) {
+    $page_cache_key = 'blog:page:v2:' . md5($_SERVER['REQUEST_URI']);
+    $cached_page = cache_get_raw($page_cache_key);
+    if ($cached_page !== null) {
+        $html = @gzdecode($cached_page);
+        if ($html === false) {
+            $html = $cached_page;
+        }
+        header('Content-Type: text/html; charset=UTF-8');
+        echo $html;
+        exit;
+    }
+    ob_start();
+}
 
 $pdo = db();
 
@@ -237,6 +256,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'apply
         try {
             $pdo->prepare("INSERT INTO friend_link_applications (site_name, site_url, description, email) VALUES (?,?,?,?)")
                 ->execute([$site_name, $site_url, $description, $email]);
+            // 异步事件：写入 Kafka topic blog-events（失败不影响提交流程）
+            publish_event([
+                'type'       => 'friend_link_application',
+                'id'         => (int)$pdo->lastInsertId(),
+                'site_name'  => $site_name,
+                'site_url'   => $site_url,
+                'email'      => $email,
+                'created_at' => date('c'),
+            ]);
             // 邮件完全异步：先让页面立即返回成功，再在后台发送（失败写日志/控制台）
             require_once __DIR__ . '/email/mailer.php';
             send_application_received_mail($email, $site_name, $site_url);
@@ -902,6 +930,10 @@ html.dark { background-color: transparent !important; }
         </div>
     </div>
 
+    <?php
+    // 导航栏在下方 Hero 变量赋值之前渲染，这里提前计算背景判断
+    $hero_has_bg = !empty($ss('homepage_bg_url', '')) || $gb_enabled;
+    ?>
     <!-- 导航栏 -->
     <nav id="topNav" class="fixed top-0 w-full flex justify-between items-center px-6 md:px-16 py-5 md:py-8 z-50 <?= $hero_has_bg ? 'mix-blend-difference text-white' : 'text-[#1a1a1a] dark:text-white' ?>">
         <div class="text-2xl md:text-3xl font-bold tracking-tighter serif-cn italic cursor-pointer">
@@ -941,9 +973,9 @@ html.dark { background-color: transparent !important; }
     $hp_bg_grid_enabled = $ss('homepage_bg_grid_enabled', '0') === '1';
     // 全局背景图启用时，压制主页背景图（全局背景已在固定层渲染，避免重复）
     if ($gb_enabled) { $hp_bg_url = ''; }
-    // hero 文字白色判断：主页背景图 或 全局背景图 任一有效时均用白色
-    $hero_has_bg = !empty($ss('homepage_bg_url','')) || $gb_enabled;
+    // hero 文字白色判断已在导航栏前计算（$hero_has_bg）
     $hp_avatar_no_frame = $ss('homepage_avatar_no_frame', '0') === '1';
+    $hp_avatar_hidden = $ss('homepage_avatar_hidden', '0') === '1';
     $hp_music_player_enabled = $ss('homepage_music_player_enabled', '0') === '1';
 
     // 社交链接配置（用于首页图标展示）
@@ -2356,3 +2388,11 @@ html.dark { background-color: transparent !important; }
     </script>
 </body>
 </html>
+<?php
+if ($page_cache_key !== null && ob_get_level() > 0) {
+    $html = ob_get_clean();
+    $stored = @gzencode($html, 6);
+    cache_set_raw($page_cache_key, $stored !== false ? $stored : $html, 300);
+    echo $html;
+}
+?>

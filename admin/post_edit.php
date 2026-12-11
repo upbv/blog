@@ -1,6 +1,8 @@
 <?php
 require_once __DIR__ . '/../includes/db.php';
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/cache.php';
+require_once __DIR__ . '/../includes/events.php';
 auth_check();
 
 $pdo    = db();
@@ -31,6 +33,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     ];
     if (!$data['title']) $errors[] = '标题为必填项。';
     if (empty($errors)) {
+        $action = $id ? 'updated' : 'created';
         if ($id) {
             $params = array_values($data);
             $params[] = $id;
@@ -41,6 +44,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ->execute(array_values($data));
             $id = (int)$pdo->lastInsertId();
         }
+        cache_del_prefix('blog:page:');
+        publish_event([
+            'type'         => 'post_saved',
+            'id'           => $id,
+            'title'        => $data['title'],
+            'published_at' => $data['published_at'],
+            'is_published' => (bool)$data['is_published'],
+            'action'       => $action,
+            'created_at'   => date('c'),
+        ]);
         header('Location: post_edit.php?id=' . $id . '&msg=saved'); exit;
     }
     $post = array_merge($post ?? [], $data);

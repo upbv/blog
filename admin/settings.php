@@ -4,7 +4,9 @@
 // =========================================
 require_once __DIR__ . '/../includes/db.php';
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/cache.php';
 auth_check();
+cache_del_prefix('blog:page:');
 
 $pdo = db();
 

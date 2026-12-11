@@ -4,7 +4,9 @@
 // =========================================
 require_once __DIR__ . '/../includes/db.php';
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/cache.php';
 auth_check();
+cache_del_prefix('blog:page:');
 
 // 提升上传限制（在 php.ini 允许的范围内动态设置）
 @ini_set('upload_max_filesize', '512M');
