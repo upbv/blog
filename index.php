@@ -390,11 +390,6 @@ if ($current_collection) $filter_title = '专题：' . $current_collection['titl
         .no-scroll { overflow: hidden; height: 100vh; }
         .bg-text { position: absolute; font-size: 18vw; opacity: 0.02; font-weight: 700; z-index: -1; pointer-events: none; white-space: nowrap; font-family: 'Noto Serif SC', serif; }
 
-        /* 顶部右侧控件在暗色下加轻微投影，固定白色图标在亮背景上仍可读 */
-        html.dark #topControls {
-            filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .55));
-        }
-
         /* ---- 文章覆盖层 Markdown/富文本排版 ---- */
         .post-rich h1, .post-rich h2, .post-rich h3 {
             font-family: 'Noto Serif SC', serif;
@@ -694,7 +689,7 @@ html.dark { background-color: transparent !important; }
     </div>
 
     <!-- 侧边菜单 -->
-    <div id="sidebar" class="fixed inset-y-0 right-0 w-[90vw] max-w-[420px] md:w-[500px] md:max-w-none bg-zinc-950 text-white z-[110] translate-x-full flex flex-col p-6 md:p-16 overflow-y-auto transition-transform duration-500">
+    <div id="sidebar" class="fixed inset-y-0 right-0 w-full md:w-[500px] bg-zinc-950 text-white z-[110] translate-x-full flex flex-col p-6 md:p-16 overflow-y-auto transition-transform duration-500">
         <div class="flex justify-between items-center mb-8 md:mb-12">
             <span class="text-[10px] tracking-[0.4em] opacity-40 uppercase">Navigation</span>
             <button id="closeMenu" class="text-xs md:text-sm p-1.5 md:p-2 hover:rotate-90 transition-transform">✕</button>
@@ -1030,15 +1025,11 @@ html.dark { background-color: transparent !important; }
     // 导航栏在下方 Hero 变量赋值之前渲染，这里提前计算背景判断
     $hero_has_bg = !empty($ss('homepage_bg_url', '')) || $gb_enabled;
     ?>
-    <!-- 导航栏（logo 保留背景反色自适应） -->
-    <nav id="topNav" class="fixed top-0 w-full flex items-center px-4 md:px-16 py-3 md:py-8 min-h-[54px] md:min-h-[104px] z-50 <?= $hero_has_bg ? 'mix-blend-difference text-white' : 'text-[#1a1a1a] dark:text-white' ?>">
+    <!-- 导航栏 -->
+    <nav id="topNav" class="fixed top-0 w-full flex justify-between items-center px-4 md:px-16 py-3 md:py-8 z-50 <?= $hero_has_bg ? 'mix-blend-difference text-white' : 'text-[#1a1a1a] dark:text-white' ?>">
         <div class="text-xl md:text-3xl font-bold tracking-tighter serif-cn italic cursor-pointer">
             <a href="index.php"><?= htmlspecialchars($ss('site_theme_name', ''), ENT_QUOTES, 'UTF-8') ?></a>
         </div>
-    </nav>
-
-    <!-- 顶部右侧控件：保持主题色，不再随背景反色 -->
-    <div id="topControls" class="fixed top-0 right-0 z-50 flex items-center px-4 md:px-16 py-3 md:py-8 text-[#1a1a1a] dark:text-white">
         <div class="flex items-center space-x-4 md:space-x-10">
             <!-- 深色模式切换 -->
             <button id="themeToggle" class="flex items-center justify-center p-1.5 md:p-2 hover:opacity-50 transition" aria-label="切换主题">
@@ -1056,7 +1047,7 @@ html.dark { background-color: transparent !important; }
                 </div>
             </button>
         </div>
-    </div>
+    </nav>
 
     <!-- Hero (只在第一页且未筛选时显示) -->
     <?php

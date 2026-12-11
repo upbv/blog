@@ -88,11 +88,19 @@ if ($upload_type === 'music') {
     $orig  = preg_replace('/[^\p{L}\p{N}_\-]/u', '_', $orig);
     if ($orig === null) $orig = '';
     $orig  = trim($orig, '_') ?: 'music';
-    $fname = $orig . '_' . bin2hex(random_bytes(3)) . '.' . $ext;
 
     $upload_dir = __DIR__ . '/../uploads/music/';
     if (!is_dir($upload_dir)) mkdir($upload_dir, 0755, true);
-    $dest = $upload_dir . $fname;
+
+    // 保留原名；只有同名冲突时才追加 _1 / _2 …
+    $fname = $orig . '.' . $ext;
+    $dest  = $upload_dir . $fname;
+    $i     = 1;
+    while (file_exists($dest)) {
+        $fname = $orig . '_' . $i . '.' . $ext;
+        $dest  = $upload_dir . $fname;
+        $i++;
+    }
     if (!move_uploaded_file($f['tmp_name'], $dest)) err('文件保存失败');
 
     $doc_root     = rtrim($_SERVER['DOCUMENT_ROOT'], '/\\');

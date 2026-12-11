@@ -106,14 +106,14 @@ CREATE TABLE IF NOT EXISTS site_settings (
 -- 默认值
 INSERT INTO site_settings (`key`, `value`) VALUES
 ('homepage_avatar',  '')
-,('homepage_name',   'Jeremy Bentham')
-,('homepage_bio',    '保持理想，步履不停')
+,('homepage_name',   'Puppy')
+,('homepage_bio',    '陌上人如玉,公子世无双')
 ,('wechat_qr_url',   '')
-,('social_github',  'https://github.com/vispce')
+,('social_github',  'https://github.com/upbv')
 ,('social_youtube', 'https://www.youtube.com/@JacocI')
 ,('social_bilibili','https://space.bilibili.com/3493299151177900')
 ,('social_twitter', '')
 ,('social_instagram','')
-,('about_quote',    '保持理想，步履不停')
+,('about_quote',    '陌上人如玉,公子世无双')
 ,('about_email',    'example@gmail.com')
 ON DUPLICATE KEY UPDATE `key`=`key`;
