@@ -366,6 +366,7 @@ require '_layout.php';
 
 <!-- pickerData 已内联到 JS 变量，无需此标签 -->
 
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 <script>
 (function() { // IIFE — 防止 SPA 二次加载时 const 重复声明报错
 
