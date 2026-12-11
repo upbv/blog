@@ -1129,13 +1129,21 @@ document.getElementById('musicFilePick').addEventListener('change', async functi
     row.innerHTML = `<span class="text-xs text-zinc-500 truncate max-w-xs flex-1">${file.name}</span><span class="text-[10px] text-zinc-400 shrink-0">上传中…</span>`;
     list.appendChild(row);
 
+    if (file.size > 500 * 1024 * 1024) {
+      row.querySelector('span:last-child').textContent = '失败：超过 500MB';
+      row.querySelector('span:last-child').classList.replace('text-zinc-400', 'text-red-500');
+      setTimeout(() => row.remove(), 3000);
+      continue;
+    }
+
     const fd = new FormData();
     fd.append('file', file);
     fd.append('type', 'music');
 
     try {
       const res  = await fetch('upload.php', { method: 'POST', body: fd });
-      const data = await res.json();
+      if (res.status === 413) throw new Error('文件超过服务器上传限制（413）');
+      const data = await res.json().catch(() => ({ error: '服务器返回异常 (HTTP ' + res.status + ')' }));
       if (data.url) {
         // 加入文件列表
         const fileList = document.getElementById('musicFileList');

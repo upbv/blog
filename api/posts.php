@@ -7,6 +7,7 @@
 // GET /api/posts.php?category=design → 按分类筛选
 // =========================================
 require_once __DIR__ . '/../includes/db.php';
+require_once __DIR__ . '/../includes/content_schema.php';
 
 // 兼容未安装 mbstring 的服务器（本接口只用到大小写和子串查找）
 if (!function_exists('mb_strtolower')) {
@@ -21,6 +22,7 @@ if (!function_exists('mb_strpos')) {
 }
 
 $pdo = db();
+ensure_posts_content_columns($pdo);
 
 // ---- 单篇文章 ----
 if (!empty($_GET['id'])) {
@@ -34,6 +36,10 @@ if (!empty($_GET['id'])) {
     $stmt->execute([(int)$_GET['id']]);
     $post = $stmt->fetch();
     if (!$post) json_out(['error' => '文章不存在'], 404);
+    // 旧文章或 HTML 模式：保证 content_html 有值，前台覆盖层统一使用它
+    if (empty($post['content_html'])) {
+        $post['content_html'] = (string)($post['content'] ?? '');
+    }
     json_out($post);
 }
 

@@ -53,19 +53,40 @@ $upload_type = $_POST['type'] ?? 'image';
 if ($upload_type === 'music') {
     $f = $_FILES['file'];
     if ($f['error'] !== UPLOAD_ERR_OK) err('上传出错，code=' . $f['error']);
-    if ($f['size'] > 100 * 1024 * 1024) err('文件超过 100MB 限制');
+    if ($f['size'] > 500 * 1024 * 1024) err('文件超过 500MB 限制');
 
     $mime = mime_content_type($f['tmp_name']);
-    $audio_allow = ['audio/mpeg','audio/mp3','audio/flac','audio/x-flac','audio/mp4','audio/m4a','audio/ogg','audio/wav','audio/x-wav','audio/aac'];
-    if (!in_array($mime, $audio_allow)) err('仅支持 MP3 / FLAC / M4A / OGG / WAV / AAC');
-
-    $ext_map = ['audio/mpeg'=>'mp3','audio/mp3'=>'mp3','audio/flac'=>'flac','audio/x-flac'=>'flac',
-                'audio/mp4'=>'m4a','audio/m4a'=>'m4a','audio/ogg'=>'ogg',
-                'audio/wav'=>'wav','audio/x-wav'=>'wav','audio/aac'=>'aac'];
-    $ext   = $ext_map[$mime] ?? 'mp3';
+    $audio_allow = [
+        'audio/mpeg','audio/mp3','audio/x-mp3','audio/mpeg3','audio/x-mpeg',
+        'audio/flac','audio/x-flac',
+        'audio/mp4','audio/m4a','audio/x-m4a',
+        'audio/ogg','application/ogg',
+        'audio/wav','audio/x-wav','audio/wave',
+        'audio/aac','audio/x-aac','audio/aacp',
+    ];
+    $ext_map = [
+        'audio/mpeg'=>'mp3','audio/mp3'=>'mp3','audio/x-mp3'=>'mp3','audio/mpeg3'=>'mp3','audio/x-mpeg'=>'mp3',
+        'audio/flac'=>'flac','audio/x-flac'=>'flac',
+        'audio/mp4'=>'m4a','audio/m4a'=>'m4a','audio/x-m4a'=>'m4a',
+        'audio/ogg'=>'ogg','application/ogg'=>'ogg',
+        'audio/wav'=>'wav','audio/x-wav'=>'wav','audio/wave'=>'wav',
+        'audio/aac'=>'aac','audio/x-aac'=>'aac','audio/aacp'=>'aac',
+    ];
+    if (in_array($mime, $audio_allow, true)) {
+        $ext = $ext_map[$mime] ?? 'mp3';
+    } else {
+        // 部分 MP3/FLAC 会被 libmagic 识别为 application/octet-stream，按扩展名兜底
+        $orig_ext = strtolower(pathinfo($f['name'], PATHINFO_EXTENSION));
+        if (in_array($orig_ext, ['mp3','flac','m4a','ogg','wav','aac'], true)) {
+            $ext = $orig_ext;
+        } else {
+            err('仅支持 MP3 / FLAC / M4A / OGG / WAV / AAC（检测到：' . ($mime ?: '未知') . '）');
+        }
+    }
     // 保留原文件名（去掉非安全字符），避免乱码
     $orig  = pathinfo($f['name'], PATHINFO_FILENAME);
-    $orig  = preg_replace('/[^\w\-\u4e00-\u9fa5]/u', '_', $orig);
+    $orig  = preg_replace('/[^\p{L}\p{N}_\-]/u', '_', $orig);
+    if ($orig === null) $orig = '';
     $orig  = trim($orig, '_') ?: 'music';
     $fname = $orig . '_' . bin2hex(random_bytes(3)) . '.' . $ext;
 

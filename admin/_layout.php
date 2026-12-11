@@ -44,6 +44,7 @@ $nav = [
 <title><?= htmlspecialchars($page_title) ?> — <?= $_admin_theme ?></title>
 <?php if ($_admin_favicon): ?><link rel="icon" href="<?= $_admin_favicon ?>"><?php endif; ?>
 <script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js" defer></script>
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
 <style>
   * { box-sizing: border-box; }
@@ -98,6 +99,28 @@ $nav = [
   /* Alert */
   .alert-success { background:#f0fdf4; border:1px solid #bbf7d0; color:#15803d; padding:12px 16px; font-size:13px; margin-bottom:24px; }
   .alert-error   { background:#fef2f2; border:1px solid #fecaca; color:#dc2626; padding:12px 16px; font-size:13px; margin-bottom:24px; }
+
+  /* Markdown 预览 */
+  .md-preview { line-height: 2; font-size: 14px; color: #444; }
+  .md-preview > :first-child { margin-top: 0; }
+  .md-preview p { margin: 0 0 1.2em; font-weight: 300; }
+  .md-preview h1, .md-preview h2, .md-preview h3 { font-family: 'Playfair Display', 'Noto Serif SC', serif; line-height: 1.35; margin: 1.8em 0 .7em; color: #18181b; }
+  .md-preview h1 { font-size: 1.8em; }
+  .md-preview h2 { font-size: 1.45em; }
+  .md-preview h3 { font-size: 1.15em; }
+  .md-preview ul, .md-preview ol { margin: 0 0 1.2em; padding-left: 1.5em; }
+  .md-preview ul { list-style: disc; }
+  .md-preview ol { list-style: decimal; }
+  .md-preview li { margin: .3em 0; font-weight: 300; }
+  .md-preview blockquote { border-left: 2px solid #e4e4e7; padding-left: 1em; color: #71717a; margin: 1.2em 0; }
+  .md-preview code { background:#f4f4f5; color:#e11d48; padding:2px 5px; border-radius:3px; font-size:.85em; }
+  .md-preview pre { background:#18181b; color:#e4e4e7; padding:1rem; overflow-x:auto; margin:1.2em 0; line-height:1.7; }
+  .md-preview pre code { background:none; color:inherit; padding:0; }
+  .md-preview img { max-width:100%; height:auto; margin:1.2em 0; }
+  .md-preview a { text-decoration: underline; text-underline-offset: 3px; }
+  .md-preview hr { border:0; border-top:1px solid #e4e4e7; margin:2em 0; }
+  .md-preview table { width:100%; border-collapse:collapse; margin:1.2em 0; font-size:.9em; }
+  .md-preview th, .md-preview td { border:1px solid #e4e4e7; padding:6px 10px; text-align:left; }
 </style>
 </head>
 <body class="bg-[#f8f8f8] text-zinc-800 min-h-screen">

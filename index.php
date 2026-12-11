@@ -390,6 +390,54 @@ if ($current_collection) $filter_title = '专题：' . $current_collection['titl
         .no-scroll { overflow: hidden; height: 100vh; }
         .bg-text { position: absolute; font-size: 18vw; opacity: 0.02; font-weight: 700; z-index: -1; pointer-events: none; white-space: nowrap; font-family: 'Noto Serif SC', serif; }
 
+        /* 顶部右侧控件在暗色下加轻微投影，固定白色图标在亮背景上仍可读 */
+        html.dark #topControls {
+            filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .55));
+        }
+
+        /* ---- 文章覆盖层 Markdown/富文本排版 ---- */
+        .post-rich h1, .post-rich h2, .post-rich h3 {
+            font-family: 'Noto Serif SC', serif;
+            line-height: 1.4;
+            margin: 1.6em 0 .7em;
+        }
+        .post-rich h1 { font-size: 1.8em; }
+        .post-rich h2 { font-size: 1.4em; }
+        .post-rich h3 { font-size: 1.15em; }
+        .post-rich p { margin: 1em 0; }
+        .post-rich ul, .post-rich ol { margin: 1em 0; padding-left: 1.6em; }
+        .post-rich ul { list-style: disc; }
+        .post-rich ol { list-style: decimal; }
+        .post-rich li { margin: .35em 0; }
+        .post-rich blockquote {
+            border-left: 2px solid currentColor;
+            padding-left: 1em;
+            margin: 1.2em 0;
+            opacity: .6;
+        }
+        .post-rich code {
+            font-family: 'JetBrains Mono', 'Fira Code', monospace;
+            font-size: .85em;
+            background: rgba(127, 127, 127, .12);
+            padding: 2px 5px;
+            border-radius: 3px;
+        }
+        .post-rich pre {
+            background: #18181b;
+            color: #e4e4e7;
+            padding: 1.2em;
+            margin: 1.5em 0;
+            overflow-x: auto;
+            line-height: 1.7;
+        }
+        html.dark .post-rich pre { background: #0a0a0a; border: 1px solid #2a2a2a; }
+        .post-rich pre code { background: none; padding: 0; color: inherit; }
+        .post-rich img { max-width: 100%; height: auto; margin: 1.5em 0; }
+        .post-rich a { text-decoration: underline; text-underline-offset: 3px; }
+        .post-rich hr { border: 0; border-top: 1px solid currentColor; opacity: .15; margin: 2em 0; }
+        .post-rich table { width: 100%; border-collapse: collapse; margin: 1.5em 0; font-size: .9em; }
+        .post-rich th, .post-rich td { border: 1px solid rgba(127,127,127,.3); padding: 6px 10px; text-align: left; }
+
         /* Dark mode overrides */
         .dark .bg-\[\#fff\] { background-color: #0f0f0f !important; }
         .dark .bg-\[\#fafafa\] { background-color: #161616 !important; }
@@ -646,32 +694,32 @@ html.dark { background-color: transparent !important; }
     </div>
 
     <!-- 侧边菜单 -->
-    <div id="sidebar" class="fixed inset-y-0 right-0 w-full md:w-[500px] bg-zinc-950 text-white z-[110] translate-x-full flex flex-col p-8 md:p-16 overflow-y-auto transition-transform duration-500">
-        <div class="flex justify-between items-center mb-12">
+    <div id="sidebar" class="fixed inset-y-0 right-0 w-[90vw] max-w-[420px] md:w-[500px] md:max-w-none bg-zinc-950 text-white z-[110] translate-x-full flex flex-col p-6 md:p-16 overflow-y-auto transition-transform duration-500">
+        <div class="flex justify-between items-center mb-8 md:mb-12">
             <span class="text-[10px] tracking-[0.4em] opacity-40 uppercase">Navigation</span>
-            <button id="closeMenu" class="text-sm p-2 hover:rotate-90 transition-transform">✕</button>
+            <button id="closeMenu" class="text-xs md:text-sm p-1.5 md:p-2 hover:rotate-90 transition-transform">✕</button>
         </div>
-        <nav class="space-y-2 mb-12">
+        <nav class="space-y-1.5 md:space-y-2 mb-8 md:mb-12">
 
             <!-- 文章归档 (可展开分类) -->
             <div class="nav-group">
-                <button class="nav-toggle serif-cn text-4xl w-full text-left flex items-center justify-between group py-2 hover:text-zinc-400 transition"
+                <button class="nav-toggle serif-cn text-2xl md:text-4xl w-full text-left flex items-center justify-between group py-1.5 md:py-2 hover:text-zinc-400 transition"
                         data-target="nav-categories">
                     <span>文章归档</span>
-                    <svg class="nav-arrow w-5 h-5 opacity-30 flex-shrink-0 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <svg class="nav-arrow w-4 h-4 md:w-5 md:h-5 opacity-30 flex-shrink-0 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M19 9l-7 7-7-7"/>
                     </svg>
                 </button>
                 <div id="nav-categories" class="nav-sub overflow-hidden max-h-0 transition-all duration-500 ease-in-out">
-                    <div class="pt-3 pb-4 pl-1 space-y-1">
+                    <div class="pt-2 pb-3 pl-1 space-y-1 md:pt-3 md:pb-4">
                         <a href="index.php"
-                           class="flex items-center justify-between text-sm font-light text-zinc-400 hover:text-white py-2 border-b border-white/5 transition <?= !$filter_category && !$filter_collection ? 'text-white' : '' ?>">
+                           class="flex items-center justify-between text-[13px] md:text-sm font-light text-zinc-400 hover:text-white py-1.5 md:py-2 border-b border-white/5 transition <?= !$filter_category && !$filter_collection ? 'text-white' : '' ?>">
                             <span>全部文章</span>
                             <span class="text-[10px] text-zinc-600"><?= $total ?> 篇</span>
                         </a>
                         <?php foreach ($categories as $cat): ?>
                         <a href="?category=<?= h($cat['slug']) ?>"
-                           class="flex items-center justify-between text-sm font-light text-zinc-400 hover:text-white py-2 border-b border-white/5 transition <?= ($filter_category === $cat['slug']) ? 'text-white' : '' ?>">
+                           class="flex items-center justify-between text-[13px] md:text-sm font-light text-zinc-400 hover:text-white py-1.5 md:py-2 border-b border-white/5 transition <?= ($filter_category === $cat['slug']) ? 'text-white' : '' ?>">
                             <span># <?= h($cat['name']) ?></span>
                             <span class="text-[10px] text-zinc-600"><?= (int)$cat['post_count'] ?> 篇</span>
                         </a>
@@ -685,18 +733,18 @@ html.dark { background-color: transparent !important; }
 
             <!-- 专题系列 (可展开专题) -->
             <div class="nav-group">
-                <button class="nav-toggle serif-cn text-4xl w-full text-left flex items-center justify-between group py-2 hover:text-zinc-400 transition"
+                <button class="nav-toggle serif-cn text-2xl md:text-4xl w-full text-left flex items-center justify-between group py-1.5 md:py-2 hover:text-zinc-400 transition"
                         data-target="nav-collections">
                     <span>专题系列</span>
-                    <svg class="nav-arrow w-5 h-5 opacity-30 flex-shrink-0 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <svg class="nav-arrow w-4 h-4 md:w-5 md:h-5 opacity-30 flex-shrink-0 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M19 9l-7 7-7-7"/>
                     </svg>
                 </button>
                 <div id="nav-collections" class="nav-sub overflow-hidden max-h-0 transition-all duration-500 ease-in-out">
-                    <div class="pt-3 pb-4 pl-1 space-y-1">
+                    <div class="pt-2 pb-3 pl-1 space-y-1 md:pt-3 md:pb-4">
                         <?php foreach ($collections as $col): ?>
                         <a href="?collection=<?= (int)$col['id'] ?>"
-                           class="flex items-center justify-between text-sm font-light text-zinc-400 hover:text-white py-2 border-b border-white/5 transition <?= ($filter_collection === (int)$col['id']) ? 'text-white' : '' ?>">
+                           class="flex items-center justify-between text-[13px] md:text-sm font-light text-zinc-400 hover:text-white py-1.5 md:py-2 border-b border-white/5 transition <?= ($filter_collection === (int)$col['id']) ? 'text-white' : '' ?>">
                             <span><?= h($col['title']) ?></span>
                             <svg class="w-3 h-3 opacity-30" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
@@ -712,19 +760,19 @@ html.dark { background-color: transparent !important; }
 
             <!-- 友情链接 -->
             <div class="nav-group">
-                <button class="nav-toggle serif-cn text-4xl w-full text-left flex items-center justify-between group py-2 hover:text-zinc-400 transition"
+                <button class="nav-toggle serif-cn text-2xl md:text-4xl w-full text-left flex items-center justify-between group py-1.5 md:py-2 hover:text-zinc-400 transition"
                         data-target="nav-friend-links">
                     <span>友情链接</span>
-                    <svg class="nav-arrow w-5 h-5 opacity-30 flex-shrink-0 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <svg class="nav-arrow w-4 h-4 md:w-5 md:h-5 opacity-30 flex-shrink-0 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M19 9l-7 7-7-7"/>
                     </svg>
                 </button>
                 <div id="nav-friend-links" class="nav-sub overflow-hidden max-h-0 transition-all duration-500 ease-in-out">
-                    <div class="pt-3 pb-4 pl-1 space-y-1">
+                    <div class="pt-2 pb-3 pl-1 space-y-1 md:pt-3 md:pb-4">
                         <?php if (!empty($friend_links)): ?>
                         <?php foreach ($friend_links as $link): ?>
                         <a href="<?= h($link['url']) ?>" target="_blank" rel="noopener noreferrer"
-                           class="flex items-center justify-between text-sm font-light text-zinc-400 hover:text-white py-2 border-b border-white/5 transition group/link">
+                           class="flex items-center justify-between text-[13px] md:text-sm font-light text-zinc-400 hover:text-white py-1.5 md:py-2 border-b border-white/5 transition group/link">
                             <span class="flex items-baseline gap-2 min-w-0 flex-1 mr-2">
                                 <span class="flex-shrink-0"><?= h($link['name']) ?></span>
                                 <?php if (!empty($link['description'])): ?>
@@ -876,18 +924,18 @@ html.dark { background-color: transparent !important; }
 
             <!-- 文件分享 (手风琴) -->
             <div class="nav-group">
-                <button class="nav-toggle serif-cn text-4xl w-full text-left flex items-center justify-between group py-2 hover:text-zinc-400 transition"
+                <button class="nav-toggle serif-cn text-2xl md:text-4xl w-full text-left flex items-center justify-between group py-1.5 md:py-2 hover:text-zinc-400 transition"
                         data-target="nav-share-folders">
                     <span>文件分享</span>
-                    <svg class="nav-arrow w-5 h-5 opacity-30 flex-shrink-0 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <svg class="nav-arrow w-4 h-4 md:w-5 md:h-5 opacity-30 flex-shrink-0 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M19 9l-7 7-7-7"/>
                     </svg>
                 </button>
                 <div id="nav-share-folders" class="nav-sub overflow-hidden max-h-0 transition-all duration-500 ease-in-out">
-                    <div class="pt-3 pb-4 pl-1 space-y-1">
+                    <div class="pt-2 pb-3 pl-1 space-y-1 md:pt-3 md:pb-4">
                         <!-- 全部文件：让直接放在 uploads/share 根目录的文件也能打开 -->
                         <button onclick="openFilesOverlay(''); document.getElementById('closeMenu').click();"
-                                class="flex items-center justify-between w-full text-left text-sm font-light text-zinc-400 hover:text-white py-2 border-b border-white/5 transition">
+                                class="flex items-center justify-between w-full text-left text-[13px] md:text-sm font-light text-zinc-400 hover:text-white py-1.5 md:py-2 border-b border-white/5 transition">
                             <span class="flex items-center gap-2">
                                 <svg class="w-3.5 h-3.5 opacity-40 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/>
@@ -899,7 +947,7 @@ html.dark { background-color: transparent !important; }
                         <?php if (!empty($share_folders)): ?>
                         <?php foreach ($share_folders as $sf_folder): ?>
                         <button onclick="openFilesOverlay('<?= addslashes(h($sf_folder['name'])) ?>'); document.getElementById('closeMenu').click();"
-                                class="flex items-center justify-between w-full text-left text-sm font-light text-zinc-400 hover:text-white py-2 border-b border-white/5 transition">
+                                class="flex items-center justify-between w-full text-left text-[13px] md:text-sm font-light text-zinc-400 hover:text-white py-1.5 md:py-2 border-b border-white/5 transition">
                             <span class="flex items-center gap-2">
                                 <svg class="w-3.5 h-3.5 opacity-40 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/>
@@ -917,25 +965,25 @@ html.dark { background-color: transparent !important; }
             </div>
 
             <!-- 关于我 -->
-            <div class="py-2">
+            <div class="py-1.5 md:py-2">
                 <a href="#about" onclick="document.getElementById('closeMenu').click()"
-                   class="serif-cn text-4xl block hover:text-zinc-400 transition">关于我</a>
+                   class="serif-cn text-2xl md:text-4xl block hover:text-zinc-400 transition">关于我</a>
             </div>
 
         </nav>
-        <div class="mt-auto grid grid-cols-2 gap-8 border-t border-zinc-800 pt-10">
+        <div class="mt-auto grid grid-cols-2 gap-6 md:gap-8 border-t border-zinc-800 pt-8 md:pt-10">
             <div>
-                <p class="text-[10px] text-zinc-500 uppercase mb-4 tracking-widest">微信公众号</p>
+                <p class="text-[10px] text-zinc-500 uppercase mb-3 md:mb-4 tracking-widest">微信公众号</p>
                 <?php if ($ss('wechat_qr_url')): ?>
                 <img src="<?= htmlspecialchars($ss('wechat_qr_url')) ?>" alt="微信公众号二维码"
-                     class="w-24 h-24 object-cover rounded border border-white/10">
+                     class="w-20 h-20 md:w-24 md:h-24 object-cover rounded border border-white/10">
                 <?php else: ?>
-                <div class="w-24 h-24 bg-white/5 flex items-center justify-center rounded text-[10px] text-zinc-500 border border-white/5 italic">[扫码关注]</div>
+                <div class="w-20 h-20 md:w-24 md:h-24 bg-white/5 flex items-center justify-center rounded text-[10px] text-zinc-500 border border-white/5 italic">[扫码关注]</div>
                 <?php endif; ?>
             </div>
             <div>
-                <p class="text-[10px] text-zinc-500 uppercase mb-4 tracking-widest">数字足迹</p>
-                <div class="flex flex-col space-y-2 text-sm font-light text-zinc-400">
+                <p class="text-[10px] text-zinc-500 uppercase mb-3 md:mb-4 tracking-widest">数字足迹</p>
+                <div class="flex flex-col space-y-1.5 md:space-y-2 text-[13px] md:text-sm font-light text-zinc-400">
                     <?php
                     $socials_cfg = [
                         'social_github'      => ['label'=>'Github',     'icon'=>'<svg class="w-4 h-4 flex-shrink-0" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/></svg>'],
@@ -982,29 +1030,33 @@ html.dark { background-color: transparent !important; }
     // 导航栏在下方 Hero 变量赋值之前渲染，这里提前计算背景判断
     $hero_has_bg = !empty($ss('homepage_bg_url', '')) || $gb_enabled;
     ?>
-    <!-- 导航栏 -->
-    <nav id="topNav" class="fixed top-0 w-full flex justify-between items-center px-6 md:px-16 py-5 md:py-8 z-50 <?= $hero_has_bg ? 'mix-blend-difference text-white' : 'text-[#1a1a1a] dark:text-white' ?>">
-        <div class="text-2xl md:text-3xl font-bold tracking-tighter serif-cn italic cursor-pointer">
+    <!-- 导航栏（logo 保留背景反色自适应） -->
+    <nav id="topNav" class="fixed top-0 w-full flex items-center px-4 md:px-16 py-3 md:py-8 min-h-[54px] md:min-h-[104px] z-50 <?= $hero_has_bg ? 'mix-blend-difference text-white' : 'text-[#1a1a1a] dark:text-white' ?>">
+        <div class="text-xl md:text-3xl font-bold tracking-tighter serif-cn italic cursor-pointer">
             <a href="index.php"><?= htmlspecialchars($ss('site_theme_name', ''), ENT_QUOTES, 'UTF-8') ?></a>
         </div>
-        <div class="flex items-center space-x-6 md:space-x-10">
+    </nav>
+
+    <!-- 顶部右侧控件：保持主题色，不再随背景反色 -->
+    <div id="topControls" class="fixed top-0 right-0 z-50 flex items-center px-4 md:px-16 py-3 md:py-8 text-[#1a1a1a] dark:text-white">
+        <div class="flex items-center space-x-4 md:space-x-10">
             <!-- 深色模式切换 -->
-            <button id="themeToggle" class="flex items-center justify-center p-2 hover:opacity-50 transition" aria-label="切换主题">
-                <svg id="iconSun" class="w-5 h-5 md:w-6 md:h-6 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364-6.364l-.707.707M6.343 17.657l-.707.707M17.657 17.657l-.707-.707M6.343 6.343l-.707-.707M12 8a4 4 0 100 8 4 4 0 000-8z"/></svg>
-                <svg id="iconMoon" class="w-5 h-5 md:w-6 md:h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M21 12.79A9 9 0 1111.21 3a7 7 0 009.79 9.79z"/></svg>
+            <button id="themeToggle" class="flex items-center justify-center p-1.5 md:p-2 hover:opacity-50 transition" aria-label="切换主题">
+                <svg id="iconSun" class="w-[18px] h-[18px] md:w-6 md:h-6 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364-6.364l-.707.707M6.343 17.657l-.707.707M17.657 17.657l-.707-.707M6.343 6.343l-.707-.707M12 8a4 4 0 100 8 4 4 0 000-8z"/></svg>
+                <svg id="iconMoon" class="w-[18px] h-[18px] md:w-6 md:h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M21 12.79A9 9 0 1111.21 3a7 7 0 009.79 9.79z"/></svg>
             </button>
-            <button id="openSearch" class="flex items-center justify-center p-2 hover:opacity-50 transition">
-                <svg class="w-5 h-5 md:w-6 md:h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" stroke-width="1.5"/></svg>
+            <button id="openSearch" class="flex items-center justify-center p-1.5 md:p-2 hover:opacity-50 transition">
+                <svg class="w-[18px] h-[18px] md:w-6 md:h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" stroke-width="1.5"/></svg>
             </button>
-            <button id="openMenu" class="group flex items-center space-x-3">
-                <span class="text-[10px] md:text-xs uppercase tracking-[0.2em] font-light">目录</span>
-                <div class="w-6 h-4 flex flex-col justify-between items-end">
-                    <div class="w-6 h-[1px] bg-current"></div>
-                    <div class="w-4 h-[1px] bg-current group-hover:w-6 transition-all"></div>
+            <button id="openMenu" class="group flex items-center space-x-2 md:space-x-3">
+                <span class="text-[9px] md:text-xs uppercase tracking-[0.18em] md:tracking-[0.2em] font-light">目录</span>
+                <div class="w-5 h-3.5 md:w-6 md:h-4 flex flex-col justify-between items-end">
+                    <div class="w-5 md:w-6 h-[1px] bg-current"></div>
+                    <div class="w-3.5 md:w-4 h-[1px] bg-current group-hover:w-5 md:group-hover:w-6 transition-all"></div>
                 </div>
             </button>
         </div>
-    </nav>
+    </div>
 
     <!-- Hero (只在第一页且未筛选时显示) -->
     <?php
@@ -1859,7 +1911,7 @@ html.dark { background-color: transparent !important; }
                     <h1 style="font-family:'Noto Serif SC',serif;font-size:clamp(28px,5vw,44px);line-height:1.25;margin-bottom:36px;">${post.title}</h1>
                     ${post.summary ? `<p style="opacity:.5;font-size:14px;font-weight:300;line-height:1.8;border-left:2px solid currentColor;padding-left:20px;margin-bottom:40px;opacity:.45;">${post.summary}</p>` : ''}
                     ${post.cover_url ? `<div style="margin-bottom:40px;aspect-ratio:16/9;overflow:hidden;"><img src="${post.cover_url}" style="width:100%;height:100%;object-fit:cover;transition:transform 0.8s ease;"></div>` : ''}
-                    <div style="font-size:15px;font-weight:300;line-height:2;color:inherit;opacity:.85;">${post.content || '<p style="opacity:.4;font-style:italic;">（正文暂未录入）</p>'}</div>
+                    <div class="post-rich" style="font-size:15px;font-weight:300;line-height:2;color:inherit;opacity:.85;">${post.content_html || post.content || '<p style="opacity:.4;font-style:italic;">（正文暂未录入）</p>'}</div>
                     <div style="margin-top:60px;padding-top:32px;border-top:1px solid currentColor;opacity:.1;"></div>
                     <button onclick="closePostOverlay()" style="margin-top:24px;font-size:10px;letter-spacing:.2em;text-transform:uppercase;opacity:.35;cursor:pointer;background:none;border:none;color:inherit;padding:0;">✕ 关闭文章</button>
                 `;

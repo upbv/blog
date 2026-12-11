@@ -35,8 +35,13 @@ if (!$target || strpos($target . DIRECTORY_SEPARATOR, $base_dir) !== 0) {
 }
 $target .= is_dir($target) ? '' : '';
 
-// 当前是否位于前台「文件分享」目录（uploads/share）内
-$in_share_dir = ($rel === 'share' || strpos($rel, 'share/') === 0);
+// 上一级目录（用于「..」拖拽目标）
+$parent_rel = '';
+if ($rel !== '') {
+    $parts = explode('/', $rel);
+    array_pop($parts);
+    $parent_rel = implode('/', $parts);
+}
 
 // ---- 操作处理 ----
 $msg = $err = '';
@@ -93,6 +98,61 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['upload'])) {
     exit;
 }
 
+// 内部拖拽移动文件/文件夹（AJAX）
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'move') {
+    header('Content-Type: application/json; charset=utf-8');
+    $src_rel = trim($_POST['src'] ?? '', '/\\');
+    $dst_rel = trim($_POST['dst'] ?? '', '/\\');
+
+    $src     = $src_rel !== '' ? realpath($base_dir . $src_rel) : false;
+    $dst_dir = $dst_rel !== '' ? realpath($base_dir . $dst_rel) : rtrim($base_dir, '/\\');
+
+    if (!$src || !$dst_dir || !is_dir($dst_dir)) {
+        http_response_code(400);
+        echo json_encode(['error' => '源文件或目标文件夹不存在'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    $src_n  = rtrim(str_replace('\\', '/', $src), '/');
+    $dst_n  = rtrim(str_replace('\\', '/', $dst_dir), '/');
+    $base_n = rtrim(str_replace('\\', '/', $base_dir), '/');
+    if ($src_n === $base_n
+        || strpos($src_n . '/', $base_n . '/') !== 0
+        || strpos($dst_n . '/', $base_n . '/') !== 0) {
+        http_response_code(400);
+        echo json_encode(['error' => '路径越界'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    if (is_dir($src) && ($dst_n === $src_n || strpos($dst_n . '/', $src_n . '/') === 0)) {
+        http_response_code(400);
+        echo json_encode(['error' => '不能把文件夹移动到自身或其子目录'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    $parent = rtrim(str_replace('\\', '/', dirname($src)), '/');
+    if ($parent === $dst_n) {
+        echo json_encode(['ok' => true, 'noop' => true], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    $dest = $dst_dir . DIRECTORY_SEPARATOR . basename($src);
+    if (file_exists($dest)) {
+        http_response_code(400);
+        echo json_encode(['error' => '目标位置已存在同名文件/文件夹'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    if (@rename($src, $dest)) {
+        cache_del_prefix('blog:page:');
+        echo json_encode(['ok' => true], JSON_UNESCAPED_UNICODE);
+    } else {
+        $e = error_get_last();
+        http_response_code(500);
+        echo json_encode(['error' => '移动失败：' . ($e['message'] ?? '未知错误')], JSON_UNESCAPED_UNICODE);
+    }
+    exit;
+}
+
 function upload_err_msg(int $code): string {
     $map = [
         UPLOAD_ERR_INI_SIZE   => '文件超过服务器 upload_max_filesize 限制',
@@ -121,13 +181,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['mkdir'])) {
         } elseif (!@mkdir($np, 0755)) {
             $msg = '创建失败：无法写入目录（' . $name . '）';
         } else {
-            if ($in_share_dir) {
-                $msg = '文件夹已创建，前台「文件分享」会显示它';
-            } elseif ($rel === '') {
-                $msg = '文件夹已创建，但它位于 uploads 根目录，前台「文件分享」不会显示';
-            } else {
-                $msg = '文件夹已创建（位于 uploads/' . $rel . '，前台「文件分享」不会显示）';
-            }
+            $msg = '文件夹已创建';
         }
     }
     header('Location: files.php?path=' . urlencode($rel) . '&msg=' . urlencode($msg)); exit;
@@ -336,41 +390,22 @@ require '_layout.php';
 <div class="alert-success"><?= htmlspecialchars($_GET['msg']) ?></div>
 <?php endif; ?>
 
-<?php if (!$in_share_dir): ?>
-<!-- 分享目录提示：uploads 根目录下的内容不会出现在前台文件分享 -->
-<div class="mb-4 flex items-start gap-2 bg-amber-50 border border-amber-200 text-amber-700 px-3 py-2.5 text-[11px] leading-relaxed">
-  <svg class="w-4 h-4 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 9v2m0 4h.01M10.29 3.86l-8.2 14.2A1 1 0 003 19.5h18a1 1 0 00.86-1.5l-8.2-14.2a1 1 0 00-1.72 0z"/>
-  </svg>
-  <div class="flex-1">
-    前台「文件分享」只读取 <code class="px-1 bg-white/70 border border-amber-200">uploads/share/</code> 目录。
-    <?php if ($rel === ''): ?>
-      当前位于 <strong>uploads 根目录</strong>，在这里新建或上传的内容不会出现在前台。
-    <?php else: ?>
-      当前位于 <strong>uploads/<?= htmlspecialchars($rel, ENT_QUOTES, 'UTF-8') ?></strong> 目录，在这里新建或上传的内容不会出现在前台。
-      <a href="files.php" class="underline hover:no-underline font-medium">返回根目录</a>
-    <?php endif; ?>
-    <a href="files.php?path=share" class="underline hover:no-underline font-medium">进入分享目录</a>
-  </div>
-</div>
-<?php else: ?>
-<div class="mb-4 flex items-start gap-2 bg-emerald-50 border border-emerald-200 text-emerald-700 px-3 py-2.5 text-[11px] leading-relaxed">
-  <svg class="w-4 h-4 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
-  </svg>
-  <div class="flex-1">
-    当前位于前台「文件分享」目录，这里新建或上传的内容会显示在主页的文件分享中。
-    <a href="files.php?path=" class="underline hover:no-underline font-medium">返回 uploads 根目录 →</a>
-  </div>
-</div>
-<?php endif; ?>
+<style>
+  .admin-move-row { cursor: grab; }
+  .admin-move-row.is-dragging { opacity: .45; }
+  .admin-drop-hover td { background-color: #f4f4f5 !important; }
+  .admin-crumb-drop.admin-drop-hover { outline: 1px dashed #a1a1aa; outline-offset: 2px; }
+</style>
 
 <!-- 面包屑 + 操作栏 -->
 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
   <nav class="flex items-center flex-wrap gap-1 text-sm">
     <?php foreach ($breadcrumbs as $i => $bc): ?>
       <?php if ($i < count($breadcrumbs)-1): ?>
-        <a href="files.php?path=<?= urlencode($bc['path']) ?>" class="text-zinc-400 hover:text-zinc-900 transition"><?= htmlspecialchars($bc['label']) ?></a>
+        <a href="files.php?path=<?= urlencode($bc['path']) ?>"
+           class="admin-drop-dir admin-crumb-drop text-zinc-400 hover:text-zinc-900 transition"
+           data-drop-dir="<?= htmlspecialchars($bc['path'], ENT_QUOTES, 'UTF-8') ?>"
+           title="拖到这里可移到该目录"><?= htmlspecialchars($bc['label']) ?></a>
         <span class="text-zinc-300">/</span>
       <?php else: ?>
         <span class="text-zinc-800 font-medium"><?= htmlspecialchars($bc['label']) ?></span>
@@ -418,6 +453,8 @@ require '_layout.php';
 </div>
 
 <!-- 文件列表 -->
+<p class="mb-2 text-[10px] text-zinc-400">提示：按住文件或文件夹行，拖到目标文件夹、上方面包屑或「..」即可移动。</p>
+<p id="moveStatus" class="mb-2 text-[11px] hidden" style="color:#71717a"></p>
 <div class="bg-white border border-zinc-200 overflow-hidden">
   <?php if (empty($items)): ?>
     <p class="text-zinc-400 text-sm text-center py-16">文件夹为空</p>
@@ -433,8 +470,26 @@ require '_layout.php';
       </tr>
     </thead>
     <tbody>
+    <?php if ($rel !== ''): ?>
+      <tr class="admin-drop-dir" data-drop-dir="<?= htmlspecialchars($parent_rel, ENT_QUOTES, 'UTF-8') ?>"
+          title="拖到这里可移到上一级目录">
+        <td class="pl-3 w-10">
+          <span class="flex items-center justify-center w-9 h-9 rounded bg-zinc-50">
+            <svg class="w-5 h-5 text-zinc-400" fill="currentColor" viewBox="0 0 20 20"><path d="M2 6a2 2 0 012-2h5l2 2h5a2 2 0 012 2v6a2 2 0 01-2 2H4a2 2 0 01-2-2V6z"/></svg>
+          </span>
+        </td>
+        <td colspan="4" class="max-w-0 w-full">
+          <a href="files.php?path=<?= urlencode($parent_rel) ?>"
+             class="font-medium text-zinc-800 hover:text-zinc-500 transition block truncate"
+             title="上一级目录">..</a>
+        </td>
+      </tr>
+    <?php endif; ?>
     <?php foreach ($items as $item): ?>
-      <tr>
+      <tr draggable="true"
+          class="admin-move-row<?= $item['is_dir'] ? ' admin-drop-dir' : '' ?>"
+          data-move-path="<?= htmlspecialchars($item['path'], ENT_QUOTES, 'UTF-8') ?>"
+          <?php if ($item['is_dir']): ?>data-drop-dir="<?= htmlspecialchars($item['path'], ENT_QUOTES, 'UTF-8') ?>" title="拖动可移动；把其他文件拖到这里可移入此文件夹"<?php else: ?>title="拖动可移动到其他文件夹"<?php endif; ?>>
         <!-- 图标 -->
         <td class="pl-3 w-10">
           <?php if ($item['is_dir']): ?>
@@ -523,6 +578,7 @@ require '_layout.php';
     </tbody>
   </table>
   <?php endif; ?>
+  <p id="emptyHint" class="hidden text-zinc-400 text-sm text-center py-16">文件夹为空</p>
 </div>
 
 <!-- 重命名弹层 -->
@@ -696,6 +752,127 @@ function uploadOne(file, id, onProgress) {
 function escHtml(s) {
   return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
+</script>
+
+<script>
+// ---- 内部拖拽移动 ----
+(function setupInternalDragMove() {
+  const curRel   = <?= json_encode($rel) ?>;
+  const curQuery = 'files.php?path=' + encodeURIComponent(curRel);
+
+  const rows    = Array.from(document.querySelectorAll('.admin-move-row'));
+  const targets = Array.from(document.querySelectorAll('.admin-drop-dir'));
+  if (!rows.length) return;
+
+  let dragSrc     = '';
+  let dragRow     = null;
+  let moving      = false;
+  let statusTimer = null;
+
+  function setMoveStatus(text, isError) {
+    const el = document.getElementById('moveStatus');
+    if (!el) return;
+    clearTimeout(statusTimer);
+    if (!text) { el.classList.add('hidden'); return; }
+    el.classList.remove('hidden');
+    el.textContent = text;
+    el.style.color = isError ? '#ef4444' : '#71717a';
+  }
+
+  function updateEmptyState() {
+    const hint = document.getElementById('emptyHint');
+    if (!hint) return;
+    const hasRows = document.querySelectorAll('.admin-move-row').length > 0;
+    hint.classList.toggle('hidden', hasRows);
+  }
+
+  rows.forEach(function(row) {
+    row.addEventListener('dragstart', function(e) {
+      if (moving) { e.preventDefault(); return; }
+      dragSrc = this.dataset.movePath || '';
+      if (!dragSrc) return;
+      dragRow = this;
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/plain', dragSrc); } catch (_) {}
+      this.classList.add('is-dragging');
+    });
+    row.addEventListener('dragend', function() {
+      this.classList.remove('is-dragging');
+      dragSrc = '';
+      dragRow = null;
+      document.querySelectorAll('.admin-drop-hover').forEach(function(el) {
+        el.classList.remove('admin-drop-hover');
+      });
+    });
+  });
+
+  targets.forEach(function(t) {
+    t.addEventListener('dragover', function(e) {
+      if (!dragSrc || moving) return;
+      e.preventDefault();
+      try { e.dataTransfer.dropEffect = 'move'; } catch (_) {}
+      this.classList.add('admin-drop-hover');
+    });
+    t.addEventListener('dragleave', function() {
+      this.classList.remove('admin-drop-hover');
+    });
+    t.addEventListener('drop', function(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.classList.remove('admin-drop-hover');
+      if (moving) return;
+      const src = dragSrc || (e.dataTransfer ? e.dataTransfer.getData('text/plain') : '');
+      const dst = this.dataset.dropDir !== undefined ? this.dataset.dropDir : '';
+      if (!src || src === dst) return;
+      // 立即隐藏被移动的行，再异步执行移动；失败时恢复
+      const row = dragRow;
+      moving = true;
+      if (row) {
+        row.style.display = 'none';
+        row.classList.add('is-moving');
+      }
+      setMoveStatus('正在移动「' + src.split('/').pop() + '」…');
+      moveItem(src, dst, row);
+    });
+  });
+
+  function moveItem(src, dst, row) {
+    const fd = new FormData();
+    fd.append('action', 'move');
+    fd.append('src', src);
+    fd.append('dst', dst);
+    const fail = function(msg) {
+      if (row) {
+        row.style.display = '';
+        row.classList.remove('is-moving');
+      }
+      moving = false;
+      setMoveStatus(msg, true);
+    };
+    fetch(curQuery, { method: 'POST', body: fd })
+      .then(function(r) {
+        return r.text().then(function(text) {
+          let data = null;
+          try { data = JSON.parse(text); } catch (_) {}
+          if (r.ok && data && data.ok) {
+            moving = false;
+            if (data.noop) {
+              if (row) { row.style.display = ''; row.classList.remove('is-moving'); }
+              setMoveStatus('位置未变化');
+            } else {
+              if (row) row.remove();
+              updateEmptyState();
+              setMoveStatus('已移动');
+            }
+            statusTimer = setTimeout(function() { setMoveStatus(''); }, 2200);
+          } else {
+            fail((data && data.error) || ('移动失败 (HTTP ' + r.status + ')'));
+          }
+        });
+      })
+      .catch(function(err) { fail('移动出错：' + err.message); });
+  }
+})();
 </script>
 
 <script>

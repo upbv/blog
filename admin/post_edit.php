@@ -3,9 +3,11 @@ require_once __DIR__ . '/../includes/db.php';
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/cache.php';
 require_once __DIR__ . '/../includes/events.php';
+require_once __DIR__ . '/../includes/content_schema.php';
 auth_check();
 
 $pdo    = db();
+ensure_posts_content_columns($pdo);
 $id     = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 $post   = null;
 $errors = [];
@@ -25,22 +27,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         'title'         => trim($_POST['title'] ?? ''),
         'summary'       => trim($_POST['summary'] ?? ''),
         'content'       => $_POST['content'] ?? '',
+        'content_type'  => in_array($_POST['content_type'] ?? '', ['html', 'markdown'], true) ? $_POST['content_type'] : 'html',
+        'content_html'  => $_POST['content_html'] ?? '',
         'cover_url'     => trim($_POST['cover_url'] ?? ''),
         'category_id'   => ($_POST['category_id'] ?? '') !== '' ? (int)$_POST['category_id'] : null,
         'collection_id' => ($_POST['collection_id'] ?? '') !== '' ? (int)$_POST['collection_id'] : null,
         'published_at'  => $_POST['published_at'] ?: date('Y-m-d'),
         'is_published'  => isset($_POST['is_published']) ? 1 : 0,
     ];
+    if ($data['content_type'] === 'html') {
+        $data['content_html'] = $data['content'];
+    } elseif (trim($data['content']) !== '' && trim($data['content_html']) === '') {
+        $errors[] = 'Markdown 内容渲染失败，请刷新页面后重试。';
+    }
     if (!$data['title']) $errors[] = '标题为必填项。';
     if (empty($errors)) {
         $action = $id ? 'updated' : 'created';
         if ($id) {
             $params = array_values($data);
             $params[] = $id;
-            $pdo->prepare('UPDATE posts SET title=?,summary=?,content=?,cover_url=?,category_id=?,collection_id=?,published_at=?,is_published=?,updated_at=NOW() WHERE id=?')
+            $pdo->prepare('UPDATE posts SET title=?,summary=?,content=?,content_type=?,content_html=?,cover_url=?,category_id=?,collection_id=?,published_at=?,is_published=?,updated_at=NOW() WHERE id=?')
                 ->execute($params);
         } else {
-            $pdo->prepare('INSERT INTO posts (title,summary,content,cover_url,category_id,collection_id,published_at,is_published) VALUES (?,?,?,?,?,?,?,?)')
+            $pdo->prepare('INSERT INTO posts (title,summary,content,content_type,content_html,cover_url,category_id,collection_id,published_at,is_published) VALUES (?,?,?,?,?,?,?,?,?,?)')
                 ->execute(array_values($data));
             $id = (int)$pdo->lastInsertId();
         }
@@ -63,6 +72,8 @@ $page_title = $id ? '编辑文章' : '写新文章';
 $v = function(string $k) use ($post): string {
     return htmlspecialchars($post[$k] ?? '', ENT_QUOTES, 'UTF-8');
 };
+$_raw_content_type = $post['content_type'] ?? 'html';
+$editor_format = in_array($_raw_content_type, ['html', 'markdown'], true) ? $_raw_content_type : 'html';
 
 // 扫描 uploads/picture/ 供图片选择器使用
 $_pic_dir  = realpath(__DIR__ . '/../uploads/picture');
@@ -125,28 +136,62 @@ require '_layout.php';
       </div>
 
       <!-- Content -->
-      <div>
-        <div class="flex items-center justify-between mb-1.5">
-          <label class="block text-[10px] tracking-[.25em] uppercase text-zinc-400">正文内容 <span class="normal-case text-zinc-300">(HTML格式)</span></label>
-          <div class="flex gap-1">
-            <?php
-            $btns = [
-              ['B', '<strong>','</strong>','font-bold'],
-              ['I', '<em>','</em>','italic'],
-              ['H2','<h2>','</h2>',''],
-              ['P', '<p>','</p>',''],
-              ['"', '<blockquote>','</blockquote>',''],
-            ];
-            foreach ($btns as [$lbl,$op,$cl,$cls]): ?>
-            <button type="button" onclick="wrapTag('<?= addslashes($op) ?>','<?= addslashes($cl) ?>')"
-                    class="px-2 py-1 text-[11px] border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-500 transition-colors <?= $cls ?>"><?= $lbl ?></button>
-            <?php endforeach; ?>
+      <div id="contentWrap">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+          <label class="block text-[10px] tracking-[.25em] uppercase text-zinc-400">正文内容 <span id="formatHint" class="normal-case text-zinc-300"><?= $editor_format === 'markdown' ? '(Markdown 格式)' : '(HTML 格式)' ?></span></label>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <!-- 格式切换 -->
+            <div class="flex border border-zinc-200 text-[10px] tracking-wider uppercase">
+              <button type="button" id="fmtHtml" onclick="setEditorFormat('html')" class="px-2.5 py-1 transition-colors">HTML</button>
+              <button type="button" id="fmtMd" onclick="setEditorFormat('markdown')" class="px-2.5 py-1 transition-colors">Markdown</button>
+            </div>
+            <!-- 导入文件 -->
+            <label class="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] tracking-wider uppercase border border-zinc-200 text-zinc-500 hover:text-zinc-900 hover:border-zinc-400 cursor-pointer transition-colors">
+              <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+              导入文件
+              <input type="file" id="importFile" accept=".md,.markdown,.html,.htm,.txt,text/markdown,text/html,text/plain" class="hidden">
+            </label>
+            <!-- 预览 -->
+            <button type="button" id="previewBtn" onclick="togglePreview()" class="px-2.5 py-1 text-[10px] tracking-wider uppercase border border-zinc-200 text-zinc-500 hover:text-zinc-900 hover:border-zinc-400 transition-colors">预览</button>
           </div>
         </div>
+
+        <!-- HTML 工具栏 -->
+        <div id="toolbarHtml" class="<?= $editor_format === 'html' ? 'flex' : 'hidden' ?> gap-1 mb-1.5">
+          <?php
+          $btns = [
+            ['B', '<strong>','</strong>','font-bold'],
+            ['I', '<em>','</em>','italic'],
+            ['H2','<h2>','</h2>',''],
+            ['P', '<p>','</p>',''],
+            ['"', '<blockquote>','</blockquote>',''],
+          ];
+          foreach ($btns as [$lbl,$op,$cl,$cls]): ?>
+          <button type="button" onclick="wrapTag('<?= addslashes($op) ?>','<?= addslashes($cl) ?>')"
+                  class="px-2 py-1 text-[11px] border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-500 transition-colors <?= $cls ?>"><?= $lbl ?></button>
+          <?php endforeach; ?>
+        </div>
+
+        <!-- Markdown 工具栏 -->
+        <div id="toolbarMd" class="<?= $editor_format === 'markdown' ? 'flex' : 'hidden' ?> gap-1 mb-1.5">
+          <button type="button" onclick="mdWrap('**','**')" title="粗体" class="px-2 py-1 text-[11px] border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-500 transition-colors font-bold">B</button>
+          <button type="button" onclick="mdWrap('*','*')" title="斜体" class="px-2 py-1 text-[11px] border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-500 transition-colors italic">I</button>
+          <button type="button" onclick="mdLine('## ')" title="二级标题" class="px-2 py-1 text-[11px] border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-500 transition-colors">H2</button>
+          <button type="button" onclick="mdLine('> ')" title="引用" class="px-2 py-1 text-[11px] border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-500 transition-colors">"</button>
+          <button type="button" onclick="mdLine('- ')" title="列表" class="px-2 py-1 text-[11px] border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-500 transition-colors">•</button>
+          <button type="button" onclick="mdWrap('[','](https://)')" title="链接" class="px-2 py-1 text-[11px] border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-500 transition-colors">链接</button>
+          <button type="button" onclick="mdWrap('`','`')" title="行内代码" class="px-2 py-1 text-[11px] border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-500 transition-colors font-mono">`</button>
+          <button type="button" onclick="mdWrap('```\n','\n```')" title="代码块" class="px-2 py-1 text-[11px] border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-500 transition-colors font-mono">```</button>
+        </div>
+
         <textarea id="content" name="content" rows="20"
                   class="field font-mono text-xs resize-y"
-                  placeholder="用HTML编写文章正文…"><?= $v('content') ?></textarea>
-        <p class="mt-1 text-[10px] text-zinc-400">支持HTML。选中文字后点击工具栏按钮可快速包裹标签。</p>
+                  placeholder="<?= $editor_format === 'markdown' ? '用 Markdown 编写文章正文…' : '用HTML编写文章正文…' ?>"><?= $v('content') ?></textarea>
+        <div id="contentPreview" class="hidden bg-white border border-zinc-200 p-6 md-preview" style="min-height:420px;max-height:720px;overflow-y:auto"></div>
+        <input type="hidden" name="content_type" id="content_type" value="<?= $editor_format ?>">
+        <input type="hidden" name="content_html" id="content_html" value="<?= $v('content_html') ?>">
+        <p id="importStatus" class="mt-1 text-[10px] text-emerald-600 hidden"></p>
+        <p class="mt-1 text-[10px] text-zinc-400" id="contentHelp"><?= $editor_format === 'markdown' ? '支持 Markdown（代码块、表格、链接等）；也可直接导入 .md / .html 文件。' : '支持 HTML。选中文字后点击工具栏按钮可快速包裹标签；也可直接导入 .html / .md 文件。' ?></p>
       </div>
 
     </div>
@@ -343,6 +388,7 @@ require '_layout.php';
       alert('标题为必填项');
       return;
     }
+    if (!buildContentHtml()) return;
 
     submitBtn.disabled = true;
     submitBtn.textContent = '保存中…';
@@ -374,7 +420,225 @@ require '_layout.php';
       submitBtn.textContent = '保存';
     }
   });
+
+  // 原生提交（如回车）时也先渲染 Markdown
+  form.addEventListener('submit', function(e) {
+    if (!buildContentHtml()) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
 })();
+
+// =============================================
+// 正文格式：HTML / Markdown、导入文件、预览
+// =============================================
+let editorFormat = <?= json_encode($editor_format) ?>;
+let previewOpen  = false;
+
+const contentEl    = document.getElementById('content');
+const formatHint   = document.getElementById('formatHint');
+const toolbarHtml  = document.getElementById('toolbarHtml');
+const toolbarMd    = document.getElementById('toolbarMd');
+const previewBtn   = document.getElementById('previewBtn');
+const previewEl    = document.getElementById('contentPreview');
+const contentHelp  = document.getElementById('contentHelp');
+const importStatus = document.getElementById('importStatus');
+const contentHtmlEl = document.getElementById('content_html');
+const contentTypeEl = document.getElementById('content_type');
+
+function mdToHtml(src) {
+  if (typeof marked === 'undefined') return null;
+  const opts = { gfm: true, breaks: true };
+  try {
+    if (typeof marked.parse === 'function') return marked.parse(src, opts);
+    return marked(src, opts);
+  } catch (e) {
+    return null;
+  }
+}
+
+function buildContentHtml() {
+  const src = contentEl.value;
+  if (editorFormat === 'markdown' && src.trim() !== '') {
+    const html = mdToHtml(src);
+    if (html === null) {
+      alert('Markdown 渲染库未就绪，无法保存。请检查网络后刷新页面重试。');
+      return false;
+    }
+    contentHtmlEl.value = html;
+  } else {
+    contentHtmlEl.value = src;
+  }
+  return true;
+}
+
+function setActiveFormatButtons() {
+  const on  = 'px-2.5 py-1 transition-colors bg-zinc-900 text-white';
+  const off = 'px-2.5 py-1 transition-colors text-zinc-400 hover:text-zinc-700';
+  const h = document.getElementById('fmtHtml');
+  const m = document.getElementById('fmtMd');
+  if (h) h.className = editorFormat === 'html' ? on : off;
+  if (m) m.className = editorFormat === 'markdown' ? on : off;
+}
+
+function setEditorFormat(fmt) {
+  editorFormat = fmt === 'markdown' ? 'markdown' : 'html';
+  if (contentTypeEl) contentTypeEl.value = editorFormat;
+  if (formatHint) formatHint.textContent = editorFormat === 'markdown' ? '(Markdown 格式)' : '(HTML 格式)';
+  if (toolbarHtml) toolbarHtml.classList.toggle('hidden', editorFormat !== 'html');
+  if (toolbarMd)   toolbarMd.classList.toggle('hidden', editorFormat !== 'markdown');
+  contentEl.placeholder = editorFormat === 'markdown'
+    ? '用 Markdown 编写文章正文…'
+    : '用HTML编写文章正文…';
+  if (contentHelp) contentHelp.textContent = editorFormat === 'markdown'
+    ? '支持 Markdown（代码块、表格、链接等）；也可直接导入 .md / .html 文件。'
+    : '支持 HTML。选中文字后点击工具栏按钮可快速包裹标签；也可直接导入 .html / .md 文件。';
+  setActiveFormatButtons();
+  if (previewOpen) {
+    toolbarHtml.classList.add('hidden');
+    toolbarMd.classList.add('hidden');
+    renderPreview();
+  }
+}
+
+function mdWrap(before, after) {
+  if (!contentEl) return;
+  const s = contentEl.selectionStart, e = contentEl.selectionEnd;
+  const sel = contentEl.value.substring(s, e);
+  contentEl.value = contentEl.value.substring(0, s) + before + sel + after + contentEl.value.substring(e);
+  contentEl.focus();
+  contentEl.selectionStart = s + before.length;
+  contentEl.selectionEnd   = s + before.length + sel.length;
+}
+
+function mdLine(prefix) {
+  if (!contentEl) return;
+  const val = contentEl.value;
+  let s = contentEl.selectionStart, e = contentEl.selectionEnd;
+  if (s === e) {
+    const lineStart = val.lastIndexOf('\n', s - 1) + 1;
+    const nl = val.indexOf('\n', s);
+    const lineEnd = nl === -1 ? val.length : nl;
+    const line = val.slice(lineStart, lineEnd);
+    contentEl.value = val.slice(0, lineStart) + prefix + line + val.slice(lineEnd);
+    const pos = lineStart + prefix.length + line.length;
+    contentEl.selectionStart = contentEl.selectionEnd = pos;
+  } else {
+    const start = val.lastIndexOf('\n', s - 1) + 1;
+    const endNl = val.indexOf('\n', e);
+    const end   = endNl === -1 ? val.length : endNl;
+    const block = val.slice(start, end).split('\n').map(l => prefix + l).join('\n');
+    contentEl.value = val.slice(0, start) + block + val.slice(end);
+    contentEl.selectionStart = start;
+    contentEl.selectionEnd   = start + block.length;
+  }
+  contentEl.focus();
+}
+
+function renderPreview() {
+  if (!previewEl) return;
+  const src = contentEl.value;
+  if (editorFormat === 'html') {
+    previewEl.innerHTML = src.trim() !== '' ? src : '<p style="color:#a1a1aa;">（暂无内容）</p>';
+    return;
+  }
+  if (src.trim() === '') {
+    previewEl.innerHTML = '<p style="color:#a1a1aa;">（暂无内容）</p>';
+    return;
+  }
+  const html = mdToHtml(src);
+  if (html === null) {
+    previewEl.innerHTML = '<p style="color:#dc2626;">Markdown 渲染库加载失败，请检查网络后刷新页面。</p>';
+    return;
+  }
+  previewEl.innerHTML = html;
+}
+
+function togglePreview() {
+  previewOpen = !previewOpen;
+  if (previewEl) previewEl.classList.toggle('hidden', !previewOpen);
+  if (contentEl) contentEl.classList.toggle('hidden', previewOpen);
+  if (toolbarHtml) toolbarHtml.classList.toggle('hidden', previewOpen || editorFormat !== 'html');
+  if (toolbarMd)   toolbarMd.classList.toggle('hidden', previewOpen || editorFormat !== 'markdown');
+  if (previewBtn) previewBtn.textContent = previewOpen ? '返回编辑' : '预览';
+  if (previewOpen) renderPreview();
+}
+
+function guessTitleFromText(text, fmt, filename) {
+  let title = '';
+  if (fmt === 'markdown') {
+    const m = text.match(/^\s*#\s+(.+)$/m);
+    if (m) title = m[1].trim();
+  } else {
+    const m = text.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+    if (m) title = m[1].replace(/<[^>]*>/g, '').trim();
+  }
+  if (!title) title = filename.replace(/\.[^.]+$/, '');
+  return title.slice(0, 200);
+}
+
+function importContentFile(file) {
+  if (!file) return;
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  const fmt = (ext === 'md' || ext === 'markdown' || ext === 'txt') ? 'markdown'
+            : (ext === 'html' || ext === 'htm') ? 'html' : '';
+  if (!fmt) { alert('仅支持 .md / .markdown / .html / .htm / .txt 文件'); return; }
+  const reader = new FileReader();
+  reader.onload = function() {
+    const text = String(reader.result || '');
+    setEditorFormat(fmt);
+    contentEl.value = text;
+    const titleEl = document.querySelector('[name="title"]');
+    if (titleEl && !titleEl.value.trim()) {
+      titleEl.value = guessTitleFromText(text, fmt, file.name);
+    }
+    if (importStatus) {
+      importStatus.textContent = '已导入 ' + file.name + '（' + (fmt === 'markdown' ? 'Markdown' : 'HTML') + '，保存后生效）';
+      importStatus.classList.remove('hidden');
+    }
+    if (previewOpen) renderPreview();
+    contentEl.focus();
+  };
+  reader.readAsText(file, 'utf-8');
+}
+
+// 导入按钮
+const importFileEl = document.getElementById('importFile');
+if (importFileEl) {
+  importFileEl.addEventListener('change', function() {
+    const f = this.files && this.files[0];
+    if (f) importContentFile(f);
+    this.value = '';
+  });
+}
+
+// 拖拽 .md / .html 到编辑区导入
+const contentWrapEl = document.getElementById('contentWrap');
+if (contentWrapEl) {
+  ['dragenter', 'dragover'].forEach(ev => contentWrapEl.addEventListener(ev, function(e) {
+    if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
+      e.preventDefault();
+      contentWrapEl.style.outline = '1px dashed #a1a1aa';
+      contentWrapEl.style.outlineOffset = '2px';
+    }
+  }));
+  ['dragleave', 'drop'].forEach(ev => contentWrapEl.addEventListener(ev, function() {
+    contentWrapEl.style.outline = '';
+    contentWrapEl.style.outlineOffset = '';
+  }));
+  contentWrapEl.addEventListener('drop', function(e) {
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!f) return;
+    e.preventDefault();
+    importContentFile(f);
+  });
+}
+
+setEditorFormat(editorFormat);
+
+window.setEditorFormat  = setEditorFormat;
+window.mdWrap           = mdWrap;
+window.mdLine           = mdLine;
+window.togglePreview    = togglePreview;
+window.importContentFile = importContentFile;
 
 // =============================================
 // 粘贴时自动将换行转换为 <br>（仅对纯文本生效，HTML内容直接粘贴）
@@ -383,6 +647,8 @@ require '_layout.php';
   const ta = document.getElementById('content');
   if (!ta) return;
   ta.addEventListener('paste', function(e) {
+    // Markdown 模式保留原始换行，不做 HTML 转换
+    if (editorFormat === 'markdown') return;
     // 优先取纯文本
     const plain = e.clipboardData && e.clipboardData.getData('text/plain');
     if (!plain) return;

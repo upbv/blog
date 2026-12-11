@@ -3,11 +3,13 @@
 // post.php  —  文章详情页
 // =========================================
 require_once __DIR__ . '/includes/db.php';
+require_once __DIR__ . '/includes/content_schema.php';
 
 $id = (int)($_GET['id'] ?? 0);
 if (!$id) { header('Location: index.php'); exit; }
 
 $pdo = db();
+ensure_posts_content_columns($pdo);
 
 // 读取站点设置
 function get_post_site_settings(PDO $pdo): array {
@@ -30,6 +32,10 @@ $stmt = $pdo->prepare(
 $stmt->execute([$id]);
 $post = $stmt->fetch();
 if (!$post) { http_response_code(404); echo '文章不存在'; exit; }
+
+// 正文：优先使用保存时渲染好的 HTML（Markdown 模式），旧文章回退到 content
+$post_content_html = (string)($post['content_html'] ?? '');
+if ($post_content_html === '') $post_content_html = (string)($post['content'] ?? '');
 
 function h(string $s): string { return htmlspecialchars($s, ENT_QUOTES, 'UTF-8'); }
 function fmt_date(string $d): string { return date('Y.m.d', strtotime($d)); }
@@ -128,6 +134,12 @@ function fmt_date(string $d): string { return date('Y.m.d', strtotime($d)); }
         html.dark .prose hr { border-color: #2a2a2a; }
         .prose h3 { font-family: 'Noto Serif SC', serif; font-size: 1.15rem; margin: 2rem 0 0.75rem; }
         html.dark .prose h3 { color: #e5e5e5; }
+        .prose h1 { font-family: 'Noto Serif SC', serif; font-size: 1.9rem; margin: 2.5rem 0 1rem; }
+        .prose img { max-width: 100%; height: auto; margin: 2rem 0; }
+        .prose a { text-decoration: underline; text-underline-offset: 3px; }
+        .prose table { width: 100%; border-collapse: collapse; margin: 2rem 0; font-size: .9em; }
+        .prose th, .prose td { border: 1px solid #e4e4e7; padding: 8px 12px; text-align: left; }
+        html.dark .prose th, html.dark .prose td { border-color: #2a2a2a; }
         /* Nav dark */
         html.dark .post-nav { background-color: #0f0f0f; border-color: #1a1a1a; }
         html.dark .post-nav a { color: #e5e5e5; }
@@ -147,15 +159,15 @@ function fmt_date(string $d): string { return date('Y.m.d', strtotime($d)); }
 <body class="selection:bg-zinc-100">
 
     <!-- 导航 -->
-    <nav class="post-nav fixed top-0 w-full flex justify-between items-center px-6 md:px-16 py-5 md:py-8 z-50 bg-white border-b border-zinc-50 transition-colors duration-400">
-        <a href="index.php" class="text-2xl md:text-3xl font-bold tracking-tighter serif-cn italic text-zinc-900"><?= htmlspecialchars($_pss('site_theme_name', '昨夜书'), ENT_QUOTES, 'UTF-8') ?></a>
-        <div class="flex items-center space-x-6">
+    <nav class="post-nav fixed top-0 w-full flex justify-between items-center px-4 md:px-16 py-3 md:py-8 z-50 bg-white border-b border-zinc-50 transition-colors duration-400">
+        <a href="index.php" class="text-xl md:text-3xl font-bold tracking-tighter serif-cn italic text-zinc-900"><?= htmlspecialchars($_pss('site_theme_name', '昨夜书'), ENT_QUOTES, 'UTF-8') ?></a>
+        <div class="flex items-center space-x-4 md:space-x-6">
             <!-- 深色模式切换 -->
-            <button id="themeToggle" class="theme-btn inline-flex items-center justify-center p-2 text-zinc-400" aria-label="切换主题">
-                <svg id="iconSun" class="w-5 h-5 md:w-6 md:h-6 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364-6.364l-.707.707M6.343 17.657l-.707.707M17.657 17.657l-.707-.707M6.343 6.343l-.707-.707M12 8a4 4 0 100 8 4 4 0 000-8z"/></svg>
-                <svg id="iconMoon" class="w-5 h-5 md:w-6 md:h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M21 12.79A9 9 0 1111.21 3a7 7 0 009.79 9.79z"/></svg>
+            <button id="themeToggle" class="theme-btn inline-flex items-center justify-center p-1.5 md:p-2 text-zinc-400" aria-label="切换主题">
+                <svg id="iconSun" class="w-[18px] h-[18px] md:w-6 md:h-6 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364-6.364l-.707.707M6.343 17.657l-.707.707M17.657 17.657l-.707-.707M6.343 6.343l-.707-.707M12 8a4 4 0 100 8 4 4 0 000-8z"/></svg>
+                <svg id="iconMoon" class="w-[18px] h-[18px] md:w-6 md:h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M21 12.79A9 9 0 1111.21 3a7 7 0 009.79 9.79z"/></svg>
             </button>
-            <a href="index.php" class="back-link text-[10px] tracking-widest uppercase text-zinc-400 hover:text-zinc-900 transition">返回首页</a>
+            <a href="index.php" class="back-link text-[9px] md:text-[10px] tracking-widest uppercase text-zinc-400 hover:text-zinc-900 transition">返回首页</a>
         </div>
     </nav>
 
@@ -198,8 +210,8 @@ function fmt_date(string $d): string { return date('Y.m.d', strtotime($d)); }
 
             <!-- 正文 -->
             <div class="prose text-sm md:text-base">
-                <?php if ($post['content']): ?>
-                    <?= $post['content'] /* 若正文存储为HTML则直接输出；若为Markdown需安装parsedown */ ?>
+                <?php if ($post_content_html !== ''): ?>
+                    <?= $post_content_html ?>
                 <?php else: ?>
                     <p class="text-zinc-400 italic">（文章正文暂未录入）</p>
                 <?php endif; ?>

@@ -46,6 +46,8 @@ CREATE TABLE IF NOT EXISTS posts (
     title         VARCHAR(200) NOT NULL,
     summary       TEXT,
     content       LONGTEXT,
+    content_type  VARCHAR(16) NOT NULL DEFAULT 'html',
+    content_html  LONGTEXT NULL,
     cover_url     VARCHAR(500),
     category_id   INT,
     collection_id INT,
