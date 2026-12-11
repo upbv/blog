@@ -570,6 +570,13 @@ if ($current_collection) $filter_title = '专题：' . $current_collection['titl
             opacity: 1;
             transition: width 0.25s linear;
         }
+        /* 移动端进度线更细 */
+        @media (max-width: 767px) {
+            #mp-progress-wrap {
+                transform: scaleY(0.5);
+                transform-origin: center;
+            }
+        }
         @keyframes mp-bounce { 0%,100%{transform:scaleY(0.3)} 50%{transform:scaleY(1)} }
 
         /* ---- 文章卡片 ---- */
@@ -1026,7 +1033,7 @@ html.dark { background-color: transparent !important; }
     $hero_has_bg = !empty($ss('homepage_bg_url', '')) || $gb_enabled;
     ?>
     <!-- 导航栏 -->
-    <nav id="topNav" class="fixed top-0 w-full flex justify-between items-center px-4 md:px-16 py-3 md:py-8 z-50 <?= $hero_has_bg ? 'mix-blend-difference text-white' : 'text-[#1a1a1a] dark:text-white' ?>">
+    <nav id="topNav" class="fixed top-0 w-full flex justify-between items-center px-4 md:px-16 py-3 md:py-8 z-50 mix-blend-difference text-white">
         <div class="text-xl md:text-3xl font-bold tracking-tighter serif-cn italic cursor-pointer">
             <a href="index.php"><?= htmlspecialchars($ss('site_theme_name', ''), ENT_QUOTES, 'UTF-8') ?></a>
         </div>
