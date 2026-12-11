@@ -39,17 +39,70 @@ function fmt_date(string $d): string { return date('Y.m.d', strtotime($d)); }
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" id="themeColorMeta" content="#ffffff">
     <title><?= h($post['title']) ?> | <?= htmlspecialchars($_pss('site_theme_name', '昨夜书'), ENT_QUOTES, 'UTF-8') ?></title>
     <?php if (!empty($_psite['site_favicon_url'])): ?>
     <link rel="icon" href="<?= htmlspecialchars($_psite['site_favicon_url'], ENT_QUOTES, 'UTF-8') ?>">
     <?php endif; ?>
+    <script>
+        // 必须在样式表之前应用主题，避免深色用户首屏白闪
+        (function() {
+            var saved = localStorage.getItem('theme');
+            var dark = saved === 'dark' ||
+                (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches);
+            if (dark) {
+                document.documentElement.classList.add('dark');
+            }
+            document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+            var meta = document.getElementById('themeColorMeta');
+            if (meta) {
+                meta.setAttribute('content', dark ? '#0f0f0f' : '#ffffff');
+            }
+        })();
+    </script>
     <script src="https://cdn.tailwindcss.com"></script>
     <script>tailwind.config = { darkMode: 'class' }</script>
     <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@200;400;700&family=Noto+Serif+SC:wght@500;700&display=swap" rel="stylesheet">
     <style>
-        body { font-family: 'Inter', 'Noto Sans SC', sans-serif; background-color: #fff; color: #1a1a1a; transition: background-color 0.4s ease, color 0.4s ease; }
+        html { color-scheme: light; background-color: #fff; }
+        body { font-family: 'Inter', 'Noto Sans SC', sans-serif; background-color: #fff; color: #1a1a1a; }
         html.dark body { background-color: #0f0f0f; color: #e5e5e5; }
-        html.dark { background-color: #0f0f0f; }
+        html.dark { color-scheme: dark; background-color: #0f0f0f; }
+        /* 首屏图标状态由 CSS 决定，避免脚本执行前图标短暂错位 */
+        html.dark #iconSun { display: inline-block; }
+        html.dark #iconMoon { display: none; }
+        html:not(.dark) #iconSun { display: none; }
+        html:not(.dark) #iconMoon { display: inline-block; }
+        /* 主题切换过渡：只在切换瞬间启用 */
+        html.theme-transition,
+        html.theme-transition body,
+        html.theme-transition body * {
+            transition:
+                background-color .3s ease,
+                color .3s ease,
+                border-color .3s ease,
+                fill .3s ease,
+                stroke .3s ease,
+                box-shadow .3s ease !important;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            html.theme-transition,
+            html.theme-transition body,
+            html.theme-transition body * { transition: none !important; }
+        }
+        html.theme-no-transition,
+        html.theme-no-transition body,
+        html.theme-no-transition body * { transition: none !important; }
+        ::view-transition-old(root),
+        ::view-transition-new(root) {
+            animation-duration: .3s;
+            animation-timing-function: cubic-bezier(.4, 0, .2, 1);
+        }
+        @media (prefers-reduced-motion: reduce) {
+            ::view-transition-old(root),
+            ::view-transition-new(root) { animation: none; }
+        }
         .serif-cn { font-family: 'Noto Serif SC', serif; }
         .prose { line-height: 2; }
         .prose p { margin-bottom: 1.5rem; color: #444; font-weight: 300; }
@@ -90,16 +143,6 @@ function fmt_date(string $d): string { return date('Y.m.d', strtotime($d)); }
         .theme-btn { transition: opacity 0.2s; }
         .theme-btn:hover { opacity: 0.5; }
     </style>
-    <script>
-        // 在页面渲染前立即应用主题，避免闪白
-        (function() {
-            var saved = localStorage.getItem('theme');
-            var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-            if (saved === 'dark' || (!saved && prefersDark)) {
-                document.documentElement.classList.add('dark');
-            }
-        })();
-    </script>
 </head>
 <body class="selection:bg-zinc-100">
 
@@ -108,7 +151,7 @@ function fmt_date(string $d): string { return date('Y.m.d', strtotime($d)); }
         <a href="index.php" class="text-2xl md:text-3xl font-bold tracking-tighter serif-cn italic text-zinc-900"><?= htmlspecialchars($_pss('site_theme_name', '昨夜书'), ENT_QUOTES, 'UTF-8') ?></a>
         <div class="flex items-center space-x-6">
             <!-- 深色模式切换 -->
-            <button id="themeToggle" class="theme-btn p-2 text-zinc-400" aria-label="切换主题">
+            <button id="themeToggle" class="theme-btn inline-flex items-center justify-center p-2 text-zinc-400" aria-label="切换主题">
                 <svg id="iconSun" class="w-5 h-5 md:w-6 md:h-6 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364-6.364l-.707.707M6.343 17.657l-.707.707M17.657 17.657l-.707-.707M6.343 6.343l-.707-.707M12 8a4 4 0 100 8 4 4 0 000-8z"/></svg>
                 <svg id="iconMoon" class="w-5 h-5 md:w-6 md:h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M21 12.79A9 9 0 1111.21 3a7 7 0 009.79 9.79z"/></svg>
             </button>
@@ -175,32 +218,76 @@ function fmt_date(string $d): string { return date('Y.m.d', strtotime($d)); }
         const themeBtn  = document.getElementById('themeToggle');
         const iconSun   = document.getElementById('iconSun');
         const iconMoon  = document.getElementById('iconMoon');
-        const postNav   = document.querySelector('.post-nav');
+        const themeColorMeta = document.getElementById('themeColorMeta');
 
         function applyTheme(dark) {
             if (dark) {
                 html.classList.add('dark');
                 document.body.style.backgroundColor = '#0f0f0f';
                 document.body.style.color = '#e5e5e5';
-                iconSun.classList.remove('hidden');
-                iconMoon.classList.add('hidden');
+                if (iconSun) iconSun.classList.remove('hidden');
+                if (iconMoon) iconMoon.classList.add('hidden');
             } else {
                 html.classList.remove('dark');
                 document.body.style.backgroundColor = '#fff';
                 document.body.style.color = '#1a1a1a';
-                iconSun.classList.add('hidden');
-                iconMoon.classList.remove('hidden');
+                if (iconSun) iconSun.classList.add('hidden');
+                if (iconMoon) iconMoon.classList.remove('hidden');
+            }
+            html.style.colorScheme = dark ? 'dark' : 'light';
+            if (themeColorMeta) {
+                themeColorMeta.setAttribute('content', dark ? '#0f0f0f' : '#ffffff');
             }
         }
 
+        function setTheme(dark, persist = true, animate = true) {
+            const apply = () => {
+                applyTheme(dark);
+                if (persist) localStorage.setItem('theme', dark ? 'dark' : 'light');
+            };
+            const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            if (animate && !reduceMotion && typeof document.startViewTransition === 'function') {
+                html.classList.add('theme-no-transition');
+                const done = () => html.classList.remove('theme-no-transition');
+                try {
+                    const vt = document.startViewTransition(apply);
+                    if (vt && vt.finished && typeof vt.finished.then === 'function') {
+                        vt.finished.then(done, done);
+                    }
+                    setTimeout(done, 800);
+                    return;
+                } catch (e) {
+                    done();
+                    // 回退到 CSS 过渡
+                }
+            }
+            if (animate && !reduceMotion) {
+                html.classList.add('theme-transition');
+                apply();
+                clearTimeout(window.__themeTransitionTimer);
+                window.__themeTransitionTimer = setTimeout(
+                    () => html.classList.remove('theme-transition'), 320
+                );
+            } else {
+                apply();
+            }
+        }
+
+        // 初始主题：不播放切换动画
         const savedTheme  = localStorage.getItem('theme');
         const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
         applyTheme(savedTheme === 'dark' || (!savedTheme && prefersDark));
 
         themeBtn.addEventListener('click', () => {
-            const isDark = html.classList.contains('dark');
-            applyTheme(!isDark);
-            localStorage.setItem('theme', !isDark ? 'dark' : 'light');
+            setTheme(!html.classList.contains('dark'));
+        });
+
+        // 未手动选择时跟随系统；多标签页同步
+        window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', e => {
+            if (!localStorage.getItem('theme')) setTheme(e.matches, false);
+        });
+        window.addEventListener('storage', e => {
+            if (e.key === 'theme') setTheme(e.newValue === 'dark', false);
         });
 
     </script>
