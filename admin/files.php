@@ -98,6 +98,270 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['upload'])) {
     exit;
 }
 
+// =========================================
+// 分片上传 API（大文件断点续传）
+//   动作：upload_init / upload_chunk / upload_status / upload_finish / upload_cancel
+//   分片和会话数据保存在项目根的 .upload_tmp/（nginx 已拒绝访问点开头路径）
+// =========================================
+if ($_SERVER['REQUEST_METHOD'] === 'POST'
+    && isset($_POST['action'])
+    && is_string($_POST['action'])
+    && strpos($_POST['action'], 'upload_') === 0) {
+    ob_start(); // 防止杂散输出污染 JSON
+
+    $json_out = function (array $data, int $code = 200) {
+        if (ob_get_level()) ob_end_clean();
+        http_response_code($code);
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store');
+        echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        exit;
+    };
+
+    $action  = (string)$_POST['action'];
+    $sess_id = isset($_POST['id']) ? (string)$_POST['id'] : '';
+    if (!preg_match('/^[a-f0-9]{16,80}$/', $sess_id)) {
+        $json_out(['error' => '上传会话 ID 不合法'], 400);
+    }
+
+    // 临时目录优先放项目根的隐藏目录；若项目根不可写，退回 uploads/.upload_tmp。
+    // 两处都是点开头路径，nginx 的 `location ~ /\.` 规则会拒绝外部访问。
+    $tmp_root = null;
+    foreach ([__DIR__ . '/../.upload_tmp', __DIR__ . '/../uploads/.upload_tmp'] as $cand) {
+        if (!is_dir($cand)) @mkdir($cand, 0755, true);
+        if (is_dir($cand) && is_writable($cand)) { $tmp_root = $cand; break; }
+    }
+    if ($tmp_root === null) {
+        $json_out(['error' => '无法创建临时上传目录'], 500);
+    }
+    $sess_dir  = $tmp_root . '/' . $sess_id;
+    $meta_file = $sess_dir . '/meta.json';
+
+    $read_meta = function () use ($meta_file): ?array {
+        if (!is_file($meta_file)) return null;
+        $raw = @file_get_contents($meta_file);
+        if ($raw === false) return null;
+        $m = json_decode($raw, true);
+        return is_array($m) ? $m : null;
+    };
+
+    $chunk_count = function (array $meta): int {
+        return (int)ceil((int)$meta['size'] / (int)$meta['chunk_size']);
+    };
+    $expected_len = function (array $meta, int $i): int {
+        return min((int)$meta['chunk_size'], (int)$meta['size'] - $i * (int)$meta['chunk_size']);
+    };
+    $received_bytes = function (array $meta) use ($sess_dir): int {
+        $total = 0;
+        foreach (glob($sess_dir . '/chunk_*') ?: [] as $f) {
+            if (is_file($f)) $total += (int)filesize($f);
+        }
+        return $total;
+    };
+    $missing_chunks = function (array $meta) use ($sess_dir, $chunk_count, $expected_len): array {
+        $missing = [];
+        $count = $chunk_count($meta);
+        for ($i = 0; $i < $count; $i++) {
+            $f = sprintf('%s/chunk_%06d', $sess_dir, $i);
+            if (!is_file($f) || (int)filesize($f) !== $expected_len($meta, $i)) {
+                $missing[] = $i;
+            }
+        }
+        return $missing;
+    };
+    $rm_tree = function (string $dir): void {
+        if (!is_dir($dir)) return;
+        $it = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::CHILD_FIRST
+        );
+        foreach ($it as $f) {
+            $f->isDir() ? @rmdir($f->getPathname()) : @unlink($f->getPathname());
+        }
+        @rmdir($dir);
+    };
+
+    // ---- 初始化（可重复调用；返回服务器已有的分片，实现续传） ----
+    if ($action === 'upload_init') {
+        // 顺手清理超过 24 小时的残留会话
+        foreach (glob($tmp_root . '/*', GLOB_ONLYDIR) ?: [] as $d) {
+            if (basename($d) === $sess_id) continue;
+            if (!preg_match('/^[a-f0-9]{16,80}$/', basename($d))) continue;
+            $t = @filemtime($d);
+            if ($t !== false && $t < time() - 86400) $rm_tree($d);
+        }
+
+        $name       = trim((string)($_POST['name'] ?? ''));
+        $size       = (int)($_POST['size'] ?? 0);
+        $chunk_size = (int)($_POST['chunk_size'] ?? 0);
+        if ($name === '' || strlen($name) > 255) { // 255 字节，ext4 文件名上限
+            $json_out(['error' => '文件名不合法或过长'], 400);
+        }
+        if ($size < 0 || $size > 2 * 1024 * 1024 * 1024) {
+            $json_out(['error' => '文件大小不合法（上限 2GB）'], 400);
+        }
+        if ($chunk_size < 64 * 1024 || $chunk_size > 64 * 1024 * 1024) {
+            $json_out(['error' => '分片大小不合法'], 400);
+        }
+        // 开始上传时所在的目录（已在上方校验过，$rel 越界时会回退为 ''）
+        $dir_full = realpath($base_dir . $rel);
+        if (!$dir_full || strpos($dir_full . DIRECTORY_SEPARATOR, $base_dir) !== 0 || !is_dir($dir_full)) {
+            $json_out(['error' => '目标目录不存在或越界'], 400);
+        }
+
+        $meta = $read_meta();
+        if ($meta) {
+            if ((string)($meta['name'] ?? '') !== $name
+                || (int)($meta['size'] ?? 0) !== $size
+                || (int)($meta['chunk_size'] ?? 0) !== $chunk_size) {
+                $json_out(['error' => '上传会话与文件信息不一致', 'conflict' => true], 409);
+            }
+        } else {
+            if (!is_dir($sess_dir) && !@mkdir($sess_dir, 0755, true) && !is_dir($sess_dir)) {
+                $json_out(['error' => '无法创建上传会话'], 500);
+            }
+            $meta = [
+                'name'       => $name,
+                'size'       => $size,
+                'chunk_size' => $chunk_size,
+                'dir_rel'    => $rel,
+                'created'    => time(),
+            ];
+            if (@file_put_contents($meta_file, json_encode($meta, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), LOCK_EX) === false) {
+                $json_out(['error' => '无法写入上传会话'], 500);
+            }
+        }
+        @touch($sess_dir);
+        $json_out([
+            'ok'             => true,
+            'missing'        => $missing_chunks($meta),
+            'received_bytes' => $received_bytes($meta),
+            'chunk_size'     => (int)$meta['chunk_size'],
+        ]);
+    }
+
+    // ---- 查询进度 ----
+    if ($action === 'upload_status') {
+        $meta = $read_meta();
+        if (!$meta) $json_out(['ok' => true, 'exists' => false]);
+        $json_out([
+            'ok'             => true,
+            'exists'         => true,
+            'missing'        => $missing_chunks($meta),
+            'received_bytes' => $received_bytes($meta),
+        ]);
+    }
+
+    // ---- 上传一个分片（重复上传同一分片会覆盖，天然幂等） ----
+    if ($action === 'upload_chunk') {
+        $meta = $read_meta();
+        if (!$meta) $json_out(['error' => '上传会话不存在或已过期，请重新选择文件'], 404);
+
+        $index = (int)($_POST['index'] ?? -1);
+        $count = $chunk_count($meta);
+        if ($index < 0 || $index >= $count) {
+            $json_out(['error' => '分片序号不合法'], 400);
+        }
+        if (empty($_FILES['chunk']) || !isset($_FILES['chunk']['error'])) {
+            $json_out(['error' => '未收到分片数据'], 400);
+        }
+        $code = (int)$_FILES['chunk']['error'];
+        if ($code !== UPLOAD_ERR_OK) {
+            $json_out(['error' => '分片上传中断：' . upload_err_msg($code)], 400);
+        }
+        $fsize    = (int)$_FILES['chunk']['size'];
+        $expected = $expected_len($meta, $index);
+        if ($fsize !== $expected) {
+            $json_out(['error' => '分片大小不符（期望 ' . $expected . '，实际 ' . $fsize . '）'], 400);
+        }
+        $dest = sprintf('%s/chunk_%06d', $sess_dir, $index);
+        if (!@move_uploaded_file($_FILES['chunk']['tmp_name'], $dest)) {
+            $json_out(['error' => '分片保存失败'], 500);
+        }
+        @touch($sess_dir);
+        $json_out(['ok' => true, 'received_bytes' => $received_bytes($meta)]);
+    }
+
+    // ---- 合并分片，落成正式文件 ----
+    if ($action === 'upload_finish') {
+        $lock_fp = @fopen($sess_dir . '/lock', 'c');
+        if (!$lock_fp || !flock($lock_fp, LOCK_EX)) {
+            $json_out(['error' => '服务器繁忙，请稍后重试'], 500);
+        }
+        // 拿到锁后重新读取，避免并发 finish
+        $meta = $read_meta();
+        if (!$meta) {
+            $json_out(['error' => '上传会话不存在或已过期'], 404);
+        }
+        $missing = $missing_chunks($meta);
+        if ($missing) {
+            $json_out([
+                'error'          => '仍有 ' . count($missing) . ' 个分片未上传',
+                'missing'        => $missing,
+                'received_bytes' => $received_bytes($meta),
+            ], 409);
+        }
+        $dir_full = realpath($base_dir . (string)($meta['dir_rel'] ?? ''));
+        if (!$dir_full || strpos($dir_full . DIRECTORY_SEPARATOR, $base_dir) !== 0 || !is_dir($dir_full)) {
+            $json_out(['error' => '目标目录不存在或越界'], 400);
+        }
+
+        $safe = preg_replace('/[^\p{L}\p{N}._\-]/u', '_', basename((string)$meta['name']));
+        if ($safe === null || $safe === '' || $safe === '.' || $safe === '..') {
+            $safe = 'file_' . time();
+        }
+        $dest = $dir_full . DIRECTORY_SEPARATOR . $safe;
+        if (file_exists($dest)) {
+            $info = pathinfo($safe);
+            $safe = $info['filename'] . '_' . date('Ymd_His') . '_' . bin2hex(random_bytes(2)) . '.' . ($info['extension'] ?? 'bin');
+            $dest = $dir_full . DIRECTORY_SEPARATOR . $safe;
+        }
+
+        $tmp_out = $sess_dir . '/assembled.tmp';
+        $out     = @fopen($tmp_out, 'wb');
+        if (!$out) {
+            $json_out(['error' => '无法创建合并临时文件'], 500);
+        }
+        $ok    = true;
+        $count = $chunk_count($meta);
+        for ($i = 0; $i < $count; $i++) {
+            $in = @fopen(sprintf('%s/chunk_%06d', $sess_dir, $i), 'rb');
+            if (!$in || stream_copy_to_stream($in, $out) === false) {
+                $ok = false;
+                if ($in) fclose($in);
+                break;
+            }
+            fclose($in);
+        }
+        fflush($out);
+        fclose($out);
+        if (!$ok || (int)filesize($tmp_out) !== (int)$meta['size']) {
+            @unlink($tmp_out);
+            $json_out(['error' => '合并分片失败，请继续上传后重试'], 500);
+        }
+        if (!@rename($tmp_out, $dest)) {
+            // 跨文件系统兜底
+            if (!@copy($tmp_out, $dest)) {
+                @unlink($tmp_out);
+                $json_out(['error' => '文件保存失败'], 500);
+            }
+            @unlink($tmp_out);
+        }
+        @chmod($dest, 0644);
+        $rm_tree($sess_dir);
+        cache_del_prefix('blog:page:');
+        $json_out(['ok' => true, 'filename' => $safe, 'size' => (int)$meta['size']]);
+    }
+
+    // ---- 放弃上传，清理会话 ----
+    if ($action === 'upload_cancel') {
+        $rm_tree($sess_dir);
+        $json_out(['ok' => true]);
+    }
+
+    $json_out(['error' => '未知操作'], 400);
+}
+
 // 内部拖拽移动文件/文件夹（AJAX）
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'move') {
     header('Content-Type: application/json; charset=utf-8');
@@ -253,7 +517,7 @@ if (!empty($_GET['download'])) {
 $items = [];
 if (is_dir($target)) {
     foreach (scandir($target) as $name) {
-        if ($name === '.' || $name === '..') continue;
+        if ($name === '.' || $name === '..' || $name[0] === '.') continue; // 隐藏点开头的内部目录/文件
         $full   = $target . DIRECTORY_SEPARATOR . $name;
         $is_dir = is_dir($full);
         $sub    = $rel ? $rel . '/' . $name : $name;
@@ -450,6 +714,10 @@ require '_layout.php';
     <div id="uploadTotalBar" class="h-full bg-zinc-900 transition-all duration-150" style="width:0%"></div>
   </div>
   <div id="uploadFileList" class="space-y-2 max-h-52 overflow-y-auto pt-1"></div>
+  <p class="text-[10px] text-zinc-400 leading-relaxed">
+    大文件会分片上传（每片 4MB），网络中断会自动重试；中途停止或关闭页面后，重新选择同一个文件即可从已上传的位置续传。
+    文件会保存到开始上传时所在的文件夹。
+  </p>
 </div>
 
 <!-- 文件列表 -->
@@ -650,9 +918,27 @@ function submitRename() {
   document.getElementById('renameForm').submit();
 }
 
-// 文件选择触发上传
-document.getElementById('fileUploadInput').addEventListener('change', function() {
+// ===================== 分片上传队列（断点续传） =====================
+// 说明：
+//  - 每个文件按 4MB 切片；已收到的分片保存在服务器，重新选择同一文件会从断点继续
+//  - 队列只追加不清空；上传串行执行，避免多个大文件互相抢带宽
+//  - 每个任务的进度只增不减（shown 取历史最大值），重试时进度条不会回滚
+
+const CHUNK_SIZE = 4 * 1024 * 1024; // 每片 4MB
+const MAX_RETRY  = 5;               // 单个分片最多重试次数
+
+const uploadArea = document.getElementById('uploadProgressArea');
+const totalBar   = document.getElementById('uploadTotalBar');
+const statusTx   = document.getElementById('uploadStatusText');
+const fileListEl = document.getElementById('uploadFileList');
+
+const jobs = [];   // 上传队列（只追加，不重置）
+let jobSeq = 0;
+let pumping = false;
+
+document.getElementById('fileUploadInput').addEventListener('change', function () {
   if (this.files.length) startUpload(Array.from(this.files));
+  this.value = ''; // 清空 value，才能再次选择同一个文件来接续上传
 });
 
 // 拖拽上传
@@ -663,94 +949,411 @@ function handleDrop(e) {
   if (files.length) startUpload(files);
 }
 
-// ---- 带进度的上传 ----
 function startUpload(files) {
-  const area     = document.getElementById('uploadProgressArea');
-  const totalBar = document.getElementById('uploadTotalBar');
-  const statusTx = document.getElementById('uploadStatusText');
-  const fileList = document.getElementById('uploadFileList');
-
-  area.classList.remove('hidden');
-  fileList.innerHTML = '';
-  totalBar.style.width = '0%';
-
-  const rows = files.map((file, i) => {
-    const id  = 'fp_' + i;
-    const row = document.createElement('div');
-    row.className = 'space-y-1';
-    row.innerHTML = `
-      <div class="flex justify-between text-[11px]">
-        <span class="text-zinc-600 truncate max-w-[70%]">${escHtml(file.name)}</span>
-        <span id="${id}_pct" class="text-zinc-400 flex-shrink-0 ml-2">0%</span>
-      </div>
-      <div class="w-full bg-zinc-100 h-1 overflow-hidden">
-        <div id="${id}_bar" class="h-full bg-zinc-400 transition-all duration-100" style="width:0%"></div>
-      </div>`;
-    fileList.appendChild(row);
-    return { file, id, row };
-  });
-
-  let doneCount = 0;
-  const totalSize = files.reduce((s, f) => s + f.size, 0);
-  const loadedMap = new Map(files.map(f => [f.name + f.size, 0]));
-  statusTx.textContent = `0 / ${files.length} 个文件`;
-
-  let chain = Promise.resolve();
-  rows.forEach(({ file, id, row }) => {
-    const fileKey = file.name + file.size;
-    chain = chain.then(() => uploadOne(file, id, (loaded) => {
-      const pct = Math.round(loaded / file.size * 100);
-      document.getElementById(id + '_pct').textContent = pct + '%';
-      document.getElementById(id + '_bar').style.width  = pct + '%';
-      loadedMap.set(fileKey, loaded);
-      const totalLoaded = Array.from(loadedMap.values()).reduce((a, b) => a + b, 0);
-      const totalPct = totalSize > 0 ? Math.min(99, Math.round(totalLoaded / totalSize * 100)) : 0;
-      totalBar.style.width = totalPct + '%';
-    })).then(() => {
-      doneCount++;
-      document.getElementById(id + '_bar').style.background = '#18181b';
-      document.getElementById(id + '_pct').textContent = '完成';
-      statusTx.textContent = `${doneCount} / ${files.length} 个文件`;
-      if (doneCount === files.length) {
-        totalBar.style.width = '100%';
-        statusTx.textContent = `全部完成，刷新中…`;
-        setTimeout(() => location.reload(), 600);
-      }
-    }).catch((e) => {
-      document.getElementById(id + '_bar').style.background = '#ef4444';
-      document.getElementById(id + '_pct').textContent = '失败';
-      const errEl = document.createElement('div');
-      errEl.className = 'text-[11px] text-red-500';
-      errEl.textContent = (e && e.message) ? e.message : '上传失败';
-      row.appendChild(errEl);
-    });
-  });
+  uploadArea.classList.remove('hidden');
+  files.forEach(function (file) { enqueue(file); });
 }
 
-function uploadOne(file, id, onProgress) {
-  return new Promise((resolve, reject) => {
-    const fd = new FormData();
-    fd.append('upload[]', file);
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', 'files.php?path=' + currentPath);
-    xhr.upload.addEventListener('progress', e => {
-      if (e.lengthComputable) onProgress(e.loaded);
+async function enqueue(file) {
+  const fp = await fileFingerprint(file);
+
+  // 同一个文件已有未完成任务：只续传或提示，绝不再开一个并行上传
+  const existing = jobs.find(function (j) {
+    return j.fp === fp && j.status !== 'done' && j.status !== 'canceled';
+  });
+  if (existing) {
+    if (existing.status === 'paused' || existing.status === 'failed') {
+      resumeJob(existing);
+    } else {
+      setJobStatus(existing, '该文件已在队列中');
+    }
+    return;
+  }
+
+  const job = {
+    seq: ++jobSeq,
+    fp: fp,
+    file: file,
+    status: 'queued',
+    confirmed: 0,   // 服务器已确认的字节数
+    shown: 0,       // 界面上显示过的最大字节数（保证进度不回滚）
+    retry: 0,
+    xhr: null,
+    row: null, barEl: null, pctEl: null, statusEl: null, btnEl: null,
+  };
+  jobs.push(job);
+  buildRow(job);
+  setJobStatus(job, '等待上传');
+  updateTotals();
+  pump();
+}
+
+function buildRow(job) {
+  const row = document.createElement('div');
+  row.className = 'space-y-1';
+  row.innerHTML = `
+    <div class="flex justify-between items-center text-[11px] gap-3">
+      <span class="text-zinc-600 truncate" title="${escHtml(job.file.name)}">${escHtml(job.file.name)}</span>
+      <span class="text-zinc-400 flex-shrink-0">${humanSize(job.file.size)}</span>
+    </div>
+    <div class="flex items-center gap-2">
+      <div class="flex-1 bg-zinc-100 h-1 overflow-hidden">
+        <div data-role="bar" class="h-full bg-zinc-400 transition-all duration-100" style="width:0%"></div>
+      </div>
+      <span data-role="pct" class="text-[10px] text-zinc-400 w-10 text-right flex-shrink-0">0%</span>
+      <button type="button" data-role="btn"
+              class="text-[10px] text-zinc-500 hover:text-zinc-900 underline underline-offset-2 flex-shrink-0">暂停</button>
+    </div>
+    <div data-role="status" class="text-[10px] text-zinc-400"></div>`;
+
+  job.row      = row;
+  job.barEl    = row.querySelector('[data-role="bar"]');
+  job.pctEl    = row.querySelector('[data-role="pct"]');
+  job.statusEl = row.querySelector('[data-role="status"]');
+  job.btnEl    = row.querySelector('[data-role="btn"]');
+  job.btnEl.addEventListener('click', function () {
+    if (job.status === 'paused' || job.status === 'failed') resumeJob(job);
+    else if (job.status === 'queued' || job.status === 'uploading') pauseJob(job);
+  });
+  fileListEl.appendChild(row);
+  updateRow(job);
+}
+
+function updateRow(job) {
+  if (!job.btnEl) return;
+  if (job.status === 'done' || job.status === 'canceled' || job.status === 'finishing') {
+    job.btnEl.classList.add('hidden');
+  } else {
+    job.btnEl.classList.remove('hidden');
+    job.btnEl.textContent = (job.status === 'paused' || job.status === 'failed') ? '继续' : '暂停';
+  }
+}
+
+function setJobStatus(job, text, isError) {
+  job.statusEl.textContent = text;
+  job.statusEl.style.color = isError ? '#ef4444' : '';
+}
+
+function pauseJob(job) {
+  if (job.status === 'uploading') {
+    job.status = 'paused';
+    if (job.xhr) { try { job.xhr.abort(); } catch (_) {} }
+    setJobStatus(job, '已暂停，点击「继续」从已上传的位置续传');
+  } else if (job.status === 'queued') {
+    job.status = 'paused';
+    setJobStatus(job, '已暂停，点击「继续」开始');
+  }
+  updateRow(job);
+  updateTotals();
+}
+
+function resumeJob(job) {
+  if (job.status !== 'paused' && job.status !== 'failed') return;
+  job.status = 'queued';
+  job.retry = 0;
+  setJobStatus(job, '等待继续…');
+  updateRow(job);
+  pump();
+}
+
+async function pump() {
+  if (pumping) return;
+  pumping = true;
+  try {
+    for (;;) {
+      const job = jobs.find(function (j) { return j.status === 'queued'; });
+      if (!job) break;
+      await runJob(job);
+    }
+  } finally {
+    pumping = false;
+    updateTotals();
+  }
+}
+
+async function runJob(job) {
+  job.status = 'uploading';
+  job.retry = 0;
+  updateRow(job);
+  updateProgress(job);
+  setJobStatus(job, '正在连接服务器…');
+
+  let sess;
+  try {
+    sess = await api('upload_init', {
+      id: job.fp,
+      name: job.file.name,
+      size: String(job.file.size),
+      chunk_size: String(CHUNK_SIZE),
     });
-    xhr.addEventListener('load', () => {
-      if (xhr.status >= 200 && xhr.status < 400) {
-        onProgress(file.size);
-        resolve();
+  } catch (e) {
+    if (e.conflict) {
+      // 会话 ID 与服务器上已有会话的文件信息不一致（极少见）：加随机后缀重新开始
+      job.fp = job.fp + randomHex(8);
+      return runJob(job);
+    }
+    return failJob(job, '无法开始上传：' + e.message);
+  }
+  if (job.status !== 'uploading') return; // 初始化期间被暂停
+
+  const total   = job.file.size;
+  const missing = new Set(sess.missing || []);
+  job.confirmed = Math.max(0, Math.min(total, sess.received_bytes || 0));
+  if (job.confirmed > 0) {
+    job.shown = Math.max(job.shown, job.confirmed);
+    setJobStatus(job, '已找到上次进度，从 ' + Math.floor(job.confirmed / total * 100) + '% 继续');
+  } else {
+    setJobStatus(job, '上传中…');
+  }
+  updateProgress(job);
+  updateTotals();
+
+  if (missing.size === 0) return finishJob(job);
+
+  const indexes = Array.from(missing).sort(function (a, b) { return a - b; });
+  for (let n = 0; n < indexes.length; n++) {
+    const idx = indexes[n];
+    for (;;) {
+      if (job.status !== 'uploading') return;
+      try {
+        await sendChunk(job, idx);
+        job.confirmed = Math.min(total, job.confirmed + Math.min(CHUNK_SIZE, total - idx * CHUNK_SIZE));
+        job.shown = Math.max(job.shown, job.confirmed);
+        job.retry = 0;
+        updateProgress(job);
+        updateTotals();
+        break;
+      } catch (e) {
+        if (e.aborted || job.status !== 'uploading') return; // 已暂停
+        // 4xx 一般是确定性错误（会话失效、大小不符、登录过期），重试无意义
+        if (e.status && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {
+          return failJob(job, '第 ' + (idx + 1) + ' 片上传失败：' + e.message);
+        }
+        job.retry++;
+        if (job.retry > MAX_RETRY) {
+          return failJob(job, '第 ' + (idx + 1) + ' 片连续失败 ' + MAX_RETRY + ' 次：' + e.message);
+        }
+        const wait = Math.min(15000, 1000 * Math.pow(2, job.retry - 1));
+        setJobStatus(job, '网络异常，' + Math.round(wait / 1000) + ' 秒后重试（' + job.retry + '/' + MAX_RETRY + '）');
+        await sleep(wait);
+      }
+    }
+  }
+  return finishJob(job);
+}
+
+function sendChunk(job, idx) {
+  return new Promise(function (resolve, reject) {
+    const start = idx * CHUNK_SIZE;
+    const blob  = job.file.slice(start, Math.min(start + CHUNK_SIZE, job.file.size));
+
+    const fd = new FormData();
+    fd.append('action', 'upload_chunk');
+    fd.append('id', job.fp);
+    fd.append('index', String(idx));
+    fd.append('chunk', blob, 'chunk');
+
+    const xhr = new XMLHttpRequest();
+    job.xhr = xhr;
+    xhr.open('POST', 'files.php?path=' + currentPath);
+    xhr.timeout = 120000; // 单个分片 2 分钟
+
+    xhr.upload.addEventListener('progress', function (e) {
+      if (!e.lengthComputable) return;
+      // confirmed 之前已确认的字节 + 当前分片已发送字节；只往上取，天然不回滚
+      const shown = Math.min(job.file.size, Math.max(job.shown, job.confirmed + e.loaded));
+      job.shown = shown;
+      updateProgress(job);
+    });
+
+    xhr.addEventListener('load', function () {
+      job.xhr = null;
+      if (xhr.responseURL && xhr.responseURL.indexOf('login.php') !== -1) {
+        const err = new Error('登录已过期，请刷新页面重新登录');
+        err.status = 401;
+        return reject(err);
+      }
+      const data = parseJson(xhr.responseText);
+      if (xhr.status >= 200 && xhr.status < 300 && data && data.ok) {
+        resolve(data);
       } else {
-        reject(new Error((xhr.responseText || '').trim() || ('上传失败 (HTTP ' + xhr.status + ')')));
+        const err = new Error((data && data.error) || ('分片上传失败 (HTTP ' + xhr.status + ')'));
+        err.status = xhr.status;
+        reject(err);
       }
     });
-    xhr.addEventListener('error', () => reject(new Error('网络错误')));
+    xhr.addEventListener('error', function () { job.xhr = null; reject(new Error('网络错误')); });
+    xhr.addEventListener('timeout', function () { job.xhr = null; reject(new Error('分片上传超时')); });
+    xhr.addEventListener('abort', function () {
+      job.xhr = null;
+      const err = new Error('已暂停');
+      err.aborted = true;
+      reject(err);
+    });
     xhr.send(fd);
   });
 }
 
+async function finishJob(job) {
+  job.status = 'finishing';
+  updateRow(job);
+  setJobStatus(job, '分片传完，服务器正在合并文件…');
+  try {
+    const res = await api('upload_finish', { id: job.fp });
+    job.status = 'done';
+    job.confirmed = job.file.size;
+    job.shown     = job.file.size;
+    updateProgress(job);
+    updateRow(job);
+    const renamed = res && res.filename && res.filename !== job.file.name;
+    setJobStatus(job, '完成' + (renamed ? '（已保存为 ' + res.filename + '）' : ''));
+  } catch (e) {
+    if (e.missing && e.missing.length) {
+      // 服务器仍缺分片：回到队列，重新初始化后会补传缺的分片
+      job.status = 'queued';
+      job.retry = 0;
+      setJobStatus(job, '服务器缺少部分分片，正在补传…');
+      updateRow(job);
+      return;
+    }
+    return failJob(job, '合并失败：' + e.message);
+  }
+  updateTotals();
+}
+
+function failJob(job, msg) {
+  job.status = 'failed';
+  job.retry = 0;
+  setJobStatus(job, msg, true);
+  job.pctEl.textContent = '失败';
+  job.barEl.style.background = '#ef4444';
+  updateRow(job);
+  updateTotals();
+}
+
+function updateProgress(job) {
+  const size = job.file.size;
+  let pct = size ? Math.floor(job.shown / size * 100) : (job.status === 'done' ? 100 : 0);
+  if (job.status !== 'done' && job.status !== 'finishing') pct = Math.min(pct, 99);
+  pct = Math.max(0, Math.min(100, pct));
+  job.barEl.style.width = pct + '%';
+  job.barEl.style.background = job.status === 'done' ? '#18181b' : '';
+  job.pctEl.textContent = pct + '%';
+}
+
+function updateTotals() {
+  if (!jobs.length) return;
+  let total = 0, shown = 0, done = 0;
+  jobs.forEach(function (j) {
+    total += j.file.size;
+    shown += Math.min(j.shown, j.file.size);
+    if (j.status === 'done') done++;
+  });
+  const allDone = done === jobs.length;
+  let pct = total ? Math.floor(shown / total * 100) : 0;
+  pct = Math.max(0, Math.min(allDone ? 100 : 99, pct));
+  totalBar.style.width = pct + '%';
+
+  statusTx.textContent = done + ' / ' + jobs.length + ' 个文件完成';
+  if (allDone) {
+    const a = document.createElement('a');
+    a.href = '#';
+    a.className = 'underline underline-offset-2 ml-2 hover:text-zinc-900';
+    a.textContent = '刷新文件列表';
+    a.addEventListener('click', function (ev) { ev.preventDefault(); location.reload(); });
+    statusTx.appendChild(document.createTextNode(' · '));
+    statusTx.appendChild(a);
+  }
+}
+
+// ---- 接口封装 ----
+function api(action, fields) {
+  return new Promise(function (resolve, reject) {
+    const fd = new FormData();
+    fd.append('action', action);
+    Object.keys(fields || {}).forEach(function (k) { fd.append(k, fields[k]); });
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', 'files.php?path=' + currentPath);
+    xhr.timeout = 120000;
+    xhr.addEventListener('load', function () {
+      const data = parseJson(xhr.responseText);
+      if (xhr.status >= 200 && xhr.status < 300 && data && data.ok !== false) {
+        return resolve(data);
+      }
+      if (xhr.responseURL && xhr.responseURL.indexOf('login.php') !== -1) {
+        return reject(new Error('登录已过期，请刷新页面重新登录'));
+      }
+      const err = new Error((data && data.error) || ('服务器返回异常 (HTTP ' + xhr.status + ')'));
+      err.status = xhr.status;
+      if (data && data.conflict) err.conflict = true;
+      if (data && data.missing)  err.missing  = data.missing;
+      reject(err);
+    });
+    xhr.addEventListener('error',   function () { reject(new Error('网络错误')); });
+    xhr.addEventListener('timeout', function () { reject(new Error('请求超时')); });
+    xhr.send(fd);
+  });
+}
+
+function parseJson(text) {
+  try { return JSON.parse(text); } catch (_) { return null; }
+}
+
+// 文件指纹：文件名 + 大小 + 修改时间 + 首尾各 64KB 内容。
+// 只要选择的是同一个文件，指纹稳定，就能接上服务器上的未完成会话。
+async function fileFingerprint(file) {
+  const head = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
+  const tail = new Uint8Array(await file.slice(Math.max(0, file.size - 65536)).arrayBuffer());
+  const meta = new TextEncoder().encode(file.name + '\u0000' + file.size + '\u0000' + (file.lastModified || 0));
+
+  if (window.crypto && crypto.subtle && crypto.subtle.digest) {
+    try {
+      const buf = new Uint8Array(meta.length + head.length + tail.length);
+      buf.set(meta, 0);
+      buf.set(head, meta.length);
+      buf.set(tail, meta.length + head.length);
+      const digest = await crypto.subtle.digest('SHA-256', buf);
+      return Array.from(new Uint8Array(digest)).map(function (b) {
+        return b.toString(16).padStart(2, '0');
+      }).join('');
+    } catch (_) { /* 退回到下面的简单散列 */ }
+  }
+
+  let h1 = 0x811c9dc5, h2 = 0x1000193;
+  function mix(bytes) {
+    for (let i = 0; i < bytes.length; i++) {
+      const c = bytes[i];
+      h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+      h2 = Math.imul(h2 ^ c, 0x85ebca6b) >>> 0;
+      h2 = ((h2 << 13) | (h2 >>> 19)) >>> 0;
+    }
+  }
+  mix(meta); mix(head); mix(tail);
+  return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+}
+
+function randomHex(n) {
+  const bytes = new Uint8Array(Math.ceil(n / 2));
+  (window.crypto || {}).getRandomValues
+    ? crypto.getRandomValues(bytes)
+    : bytes.forEach(function (_, i) { bytes[i] = Math.floor(Math.random() * 256); });
+  return Array.from(bytes).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('').slice(0, n);
+}
+
+function humanSize(n) {
+  if (n < 1024) return n + ' B';
+  if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+  if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+  return (n / 1073741824).toFixed(2) + ' GB';
+}
+
+function sleep(ms) {
+  return new Promise(function (r) { setTimeout(r, ms); });
+}
+
 function escHtml(s) {
-  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 </script>
 
