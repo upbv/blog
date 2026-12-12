@@ -1999,6 +1999,13 @@ html.dark { background-color: transparent !important; }
                 // 返回首页第一页：恢复 hero 和 footer
                 // 1. 先移除 display:none（含 PHP 初始渲染时加的 Tailwind hidden 类）
                 // 2. 强制 opacity:0（transition:none），再用 rAF 触发淡入，否则不产生过渡
+                //
+                // 直接落在第 2/4 页时，PHP 渲染的 <header> 只有 hidden，没有
+                // min-h-screen/flex/items-center/justify-center。返回首页时必须补回，
+                // 否则 hero 会按内容高度收缩，看起来像“变小了”。
+                if (siteHeader) {
+                    siteHeader.classList.add('min-h-screen', 'flex', 'items-center', 'justify-center');
+                }
                 const restoreEls = [siteHeader, aboutFooter].filter(Boolean);
                 const existingCs = document.getElementById('collections-section');
                 if (existingCs) restoreEls.push(existingCs);
@@ -2015,6 +2022,16 @@ html.dark { background-color: transparent !important; }
                         el.style.opacity = '1';
                     });
                 });
+
+                // 专题卡片带有 .reveal（初始 opacity:0）。从第 2/4 页返回首页时，
+                // 如果这些卡片在首次加载时没有进入过视口，IntersectionObserver
+                // 不会再触发，专题区域就会只剩背景。这里直接补上 active。
+                if (existingCs) {
+                    existingCs.querySelectorAll('.reveal:not(.active)').forEach((el, i) => {
+                        el.style.animationDelay = (i * 0.08) + 's';
+                        el.classList.add('active');
+                    });
+                }
             } else {
                 // 翻页或筛选状态：隐藏 hero/专题/footer
                 // 必须用 display:none 脱离文档流，否则 min-h-screen 的 hero 会撑出一整屏空白
@@ -2137,6 +2154,14 @@ html.dark { background-color: transparent !important; }
                             csEl.style.opacity = '0';
                             csEl.style.transition = 'opacity 0.4s ease';
                             mainEl.insertAdjacentElement('beforebegin', csEl);
+
+                            // 动态创建的专题卡片不会被页面初始化时的
+                            // IntersectionObserver 观察，需要手动触发显示。
+                            csEl.querySelectorAll('.reveal').forEach((el, i) => {
+                                el.style.animationDelay = (i * 0.08) + 's';
+                                el.classList.add('active');
+                            });
+
                             requestAnimationFrame(() => { csEl.style.opacity = '1'; });
                         }
                     } catch(e) { /* 专题加载失败不影响主流程 */ }
