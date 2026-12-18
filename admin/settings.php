@@ -19,11 +19,13 @@ $pdo->exec("CREATE TABLE IF NOT EXISTS site_settings (
 
 // 确保友情链接表存在
 $pdo->exec("CREATE TABLE IF NOT EXISTS friend_links (
-    id         INT AUTO_INCREMENT PRIMARY KEY,
-    name       VARCHAR(100) NOT NULL,
-    url        VARCHAR(500) NOT NULL,
-    sort_order INT DEFAULT 0,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    id          INT AUTO_INCREMENT PRIMARY KEY,
+    name        VARCHAR(100) NOT NULL,
+    url         VARCHAR(500) NOT NULL,
+    description VARCHAR(300) DEFAULT NULL,
+    email       VARCHAR(200) DEFAULT NULL,
+    sort_order  INT DEFAULT 0,
+    created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 
 // 确保友情链接申请表存在
@@ -40,8 +42,9 @@ $pdo->exec("CREATE TABLE IF NOT EXISTS friend_link_applications (
 
 // 老库升级：补一列“管理员寄语”（已存在则忽略）
 try { $pdo->exec("ALTER TABLE friend_link_applications ADD COLUMN admin_message TEXT"); } catch (Exception $e) {}
-// 老库升级：friend_links 补 description 字段
+// 老库升级：friend_links 补 description / email 字段
 try { $pdo->exec("ALTER TABLE friend_links ADD COLUMN description VARCHAR(300) DEFAULT NULL"); } catch (Exception $e) {}
+try { $pdo->exec("ALTER TABLE friend_links ADD COLUMN email VARCHAR(200) DEFAULT NULL"); } catch (Exception $e) {}
 
 // 处理友情链接的增删
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
@@ -55,13 +58,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     }
 
     if ($action === 'add_friend_link') {
-        $name = trim($_POST['link_name'] ?? '');
-        $url  = trim($_POST['link_url']  ?? '');
-        if (!$name || !$url) {
-            header('Location: settings.php?section=friend_links&msg=' . urlencode('请填写链接名称和链接地址')); exit;
+        $name        = trim($_POST['link_name']  ?? '');
+        $url         = trim($_POST['link_url']   ?? '');
+        $description = trim($_POST['link_description'] ?? '');
+        $email       = trim($_POST['link_email'] ?? '');
+        if (!$name || !$url || !$email) {
+            header('Location: settings.php?section=friend_links&msg=' . urlencode('请填写网站名称、网站链接和联系邮箱')); exit;
         }
-        $pdo->prepare("INSERT INTO friend_links (name, url, sort_order) VALUES (?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM friend_links fl2))")
-            ->execute([$name, $url]);
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            header('Location: settings.php?section=friend_links&msg=' . urlencode('请输入有效的邮箱地址')); exit;
+        }
+        if (!preg_match('#^https?://#i', $url)) {
+            header('Location: settings.php?section=friend_links&msg=' . urlencode('网站链接须以 http:// 或 https:// 开头')); exit;
+        }
+        $pdo->prepare("INSERT INTO friend_links (name, url, description, email, sort_order) VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM friend_links fl2))")
+            ->execute([$name, $url, $description, $email]);
         header('Location: settings.php?section=friend_links&msg=' . urlencode('链接已添加')); exit;
     }
     if ($action === 'delete_friend_link') {
@@ -78,8 +89,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $app = $stmt->fetch();
             if ($app) {
                 $pdo->prepare("UPDATE friend_link_applications SET status='approved' WHERE id=?")->execute([$id]);
-                $pdo->prepare("INSERT INTO friend_links (name, url, description, sort_order) VALUES (?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM friend_links fl2))")
-                    ->execute([$app['site_name'], $app['site_url'], $app['description'] ?? '']);
+                $pdo->prepare("INSERT INTO friend_links (name, url, description, email, sort_order) VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM friend_links fl2))")
+                    ->execute([$app['site_name'], $app['site_url'], $app['description'] ?? '', $app['email'] ?? '']);
                 // 发送通过通知邮件给申请人
                 require_once __DIR__ . '/../email/mailer.php';
                 send_application_approved_mail($app['email'], $app['site_name'], $app['site_url']);
@@ -120,7 +131,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     }
 }
 
-$friend_links = $pdo->query("SELECT id, name, url, description, sort_order FROM friend_links ORDER BY sort_order ASC, id ASC")->fetchAll();
+$friend_links = $pdo->query("SELECT id, name, url, description, email, sort_order FROM friend_links ORDER BY sort_order ASC, id ASC")->fetchAll();
 $applications = $pdo->query("SELECT * FROM friend_link_applications ORDER BY created_at DESC")->fetchAll();
 
 // 读取所有设置
@@ -410,6 +421,12 @@ require '_layout.php';
         <div class="flex-1 min-w-0">
           <p class="text-sm font-medium text-zinc-800 truncate"><?= htmlspecialchars($fl['name']) ?></p>
           <p class="text-[11px] text-zinc-400 truncate"><?= htmlspecialchars($fl['url']) ?></p>
+          <?php if (!empty($fl['description'])): ?>
+          <p class="text-[11px] text-zinc-500 truncate"><?= htmlspecialchars($fl['description']) ?></p>
+          <?php endif; ?>
+          <?php if (!empty($fl['email'])): ?>
+          <p class="text-[11px] text-zinc-400 truncate">邮箱：<?= htmlspecialchars($fl['email']) ?></p>
+          <?php endif; ?>
         </div>
         <button type="submit"
                 name="action" value="delete_friend_link:<?= (int)$fl['id'] ?>"
@@ -425,25 +442,36 @@ require '_layout.php';
     <p class="text-xs text-zinc-400 italic mb-5">暂无友情链接。</p>
     <?php endif; ?>
 
-    <!-- 添加新链接 -->
+    <!-- 添加新链接（字段与前台友链申请保持一致） -->
     <div class="border-t border-zinc-100 pt-5">
       <p class="text-[10px] text-zinc-400 uppercase tracking-wider mb-3">添加链接</p>
       <div class="space-y-3">
-        <div class="flex gap-3">
-          <div class="flex-1">
-            <input type="text" name="link_name" placeholder="名称（如：张三的博客）"
-                   class="field text-sm w-full">
-          </div>
-          <div class="flex-1">
-            <input type="url" name="link_url" placeholder="https://example.com"
-                   class="field text-sm w-full">
-          </div>
-          <button type="submit"
-                  name="action" value="add_friend_link"
-                  class="px-4 py-2 bg-zinc-800 text-white text-xs hover:bg-zinc-700 transition whitespace-nowrap">
-            添加
-          </button>
+        <div>
+          <label class="block text-[10px] text-zinc-400 mb-1.5 uppercase tracking-wider">网站名称 <span class="text-red-500">*</span></label>
+          <input type="text" name="link_name" placeholder="例：张三的小站"
+                 class="field text-sm w-full">
         </div>
+        <div>
+          <label class="block text-[10px] text-zinc-400 mb-1.5 uppercase tracking-wider">网站链接 <span class="text-red-500">*</span></label>
+          <input type="url" name="link_url" placeholder="https://example.com"
+                 class="field text-sm w-full">
+        </div>
+        <div>
+          <label class="block text-[10px] text-zinc-400 mb-1.5 uppercase tracking-wider">网站简介</label>
+          <textarea name="link_description" rows="2"
+                    placeholder="一两句话介绍你的网站（选填）"
+                    class="field text-sm w-full resize-none"></textarea>
+        </div>
+        <div>
+          <label class="block text-[10px] text-zinc-400 mb-1.5 uppercase tracking-wider">联系邮箱 <span class="text-red-500">*</span></label>
+          <input type="email" name="link_email" placeholder="you@example.com"
+                 class="field text-sm w-full">
+        </div>
+        <button type="submit"
+                name="action" value="add_friend_link"
+                class="px-4 py-2 bg-zinc-800 text-white text-xs hover:bg-zinc-700 transition whitespace-nowrap">
+          添加链接
+        </button>
       </div>
     </div>
 

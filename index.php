@@ -444,6 +444,8 @@ if ($current_collection) $filter_title = '专题：' . $current_collection['titl
         .dark .text-zinc-500 { color: #777 !important; }
         .dark .text-zinc-300 { color: #666 !important; }
         .dark .text-\[\#1a1a1a\] { color: #e5e5e5 !important; }
+        /* 暗色模式下顶部导航直接使用亮色，关闭混合模式，避免部分浏览器反色失效导致图标/文字变黑不可见 */
+        html.dark #topNav { mix-blend-mode: normal; color: #fff; }
         .dark .selection\:bg-zinc-100::selection { background-color: #2a2a2a; }
         /* Search box dark */
         .dark #searchInput { background: transparent; color: #e5e5e5; border-color: #333; }

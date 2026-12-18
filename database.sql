@@ -72,11 +72,13 @@ INSERT INTO admins (username, password) VALUES
 -- 友情链接表
 -- -----------------------------------------
 CREATE TABLE IF NOT EXISTS friend_links (
-    id         INT AUTO_INCREMENT PRIMARY KEY,
-    name       VARCHAR(100) NOT NULL,
-    url        VARCHAR(500) NOT NULL,
-    sort_order INT DEFAULT 0,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    id          INT AUTO_INCREMENT PRIMARY KEY,
+    name        VARCHAR(100) NOT NULL,
+    url         VARCHAR(500) NOT NULL,
+    description VARCHAR(300) DEFAULT NULL,
+    email       VARCHAR(200) DEFAULT NULL,
+    sort_order  INT DEFAULT 0,
+    created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 
@@ -90,6 +92,7 @@ CREATE TABLE IF NOT EXISTS friend_link_applications (
     description VARCHAR(300)          COMMENT '网站简介',
     email       VARCHAR(200) NOT NULL COMMENT '联系邮箱',
     status      ENUM('pending','approved','rejected') NOT NULL DEFAULT 'pending' COMMENT '审核状态',
+    admin_message TEXT                  COMMENT '管理员寄语',
     created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
