@@ -128,10 +128,11 @@ if (!in_array($mime, $allow)) err('仅支持 JPG / PNG / GIF / WEBP');
 $upload_dir = __DIR__ . '/../uploads/picture/';
 if (!is_dir($upload_dir)) mkdir($upload_dir, 0755, true);
 
-// 生成唯一文件名
+// 生成文件名：头像固定命名为 logo.<ext>（按实际上传格式），其他图片使用唯一文件名
 $ext_map = ['image/jpeg'=>'jpg','image/png'=>'png','image/gif'=>'gif','image/webp'=>'webp'];
 $ext     = $ext_map[$mime];
-$fname   = date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '.' . $ext;
+$is_avatar = ($upload_type === 'avatar');
+$fname   = $is_avatar ? ('logo.' . $ext) : (date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '.' . $ext);
 $dest    = $upload_dir . $fname;
 
 // GIF 直接原文件保存，跳过 GD 处理（GD 只能保留第一帧，会破坏动画）
@@ -199,6 +200,13 @@ if ($mime === 'image/gif') {
     imagedestroy($out_img);
 
     if (!$ok) err('图片保存失败');
+}
+
+// 头像固定使用 logo.*，清理格式不同的旧 logo 文件，避免残留
+if ($is_avatar) {
+    foreach (glob($upload_dir . 'logo.*') ?: [] as $old) {
+        if ($old !== $dest && is_file($old)) @unlink($old);
+    }
 }
 
 // 返回可访问的 URL（绝对根路径，确保前端 <img> 能正确加载）

@@ -984,6 +984,7 @@ document.getElementById('hpAvatarFilePick').addEventListener('change', async fun
   if (!file) return;
   const fd = new FormData();
   fd.append('file', file);
+  fd.append('type', 'avatar');
   const btn = document.querySelector('button[onclick*="hpAvatarFilePick"]');
   btn.textContent = '上传中…';
   btn.disabled = true;
