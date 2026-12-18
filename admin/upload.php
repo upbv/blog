@@ -124,14 +124,15 @@ $mime = mime_content_type($f['tmp_name']);
 $allow = ['image/jpeg','image/png','image/gif','image/webp'];
 if (!in_array($mime, $allow)) err('仅支持 JPG / PNG / GIF / WEBP');
 
-// 确保目录存在
-$upload_dir = __DIR__ . '/../uploads/picture/';
+// 头像固定放在项目根目录，其他图片放在 uploads/picture/
+$is_avatar = ($upload_type === 'avatar');
+$project_root = rtrim(realpath(__DIR__ . '/..'), '/\\');
+$upload_dir = $is_avatar ? ($project_root . '/') : ($project_root . '/uploads/picture/');
 if (!is_dir($upload_dir)) mkdir($upload_dir, 0755, true);
 
 // 生成文件名：头像固定命名为 logo.<ext>（按实际上传格式），其他图片使用唯一文件名
 $ext_map = ['image/jpeg'=>'jpg','image/png'=>'png','image/gif'=>'gif','image/webp'=>'webp'];
 $ext     = $ext_map[$mime];
-$is_avatar = ($upload_type === 'avatar');
 $fname   = $is_avatar ? ('logo.' . $ext) : (date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '.' . $ext);
 $dest    = $upload_dir . $fname;
 
@@ -204,7 +205,11 @@ if ($mime === 'image/gif') {
 
 // 头像固定使用 logo.*，清理格式不同的旧 logo 文件，避免残留
 if ($is_avatar) {
-    foreach (glob($upload_dir . 'logo.*') ?: [] as $old) {
+    $old_logos = array_merge(
+        glob($project_root . '/logo.*') ?: [],
+        glob($project_root . '/uploads/picture/logo.*') ?: []
+    );
+    foreach ($old_logos as $old) {
         if ($old !== $dest && is_file($old)) @unlink($old);
     }
 }
@@ -212,7 +217,6 @@ if ($is_avatar) {
 // 返回可访问的 URL（绝对根路径，确保前端 <img> 能正确加载）
 // 动态计算项目根目录相对于服务器 document root 的路径
 $doc_root   = rtrim($_SERVER['DOCUMENT_ROOT'], '/\\');
-$project_root = rtrim(realpath(__DIR__ . '/..'), '/\\');
 // 如果项目在 document root 下，则构造 /子路径/uploads/picture/...
 // 否则直接用 /uploads/picture/...
 if (strpos($project_root, $doc_root) === 0) {
@@ -220,7 +224,7 @@ if (strpos($project_root, $doc_root) === 0) {
 } else {
     $base_url = '';
 }
-$url = $base_url . '/uploads/picture/' . $fname;
+$url = $base_url . ($is_avatar ? '/logo.' . $ext : '/uploads/picture/' . $fname);
 if (ob_get_level()) ob_end_clean();
 // GIF 分支没有经过 GD，用 getimagesize 补充尺寸
 if (!isset($out_w, $out_h)) {

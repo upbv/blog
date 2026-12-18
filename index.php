@@ -113,8 +113,8 @@ $posts = $stmt->fetchAll();
 $collections = $pdo
     ->query('SELECT id, title, description, cover_url FROM collections ORDER BY sort_order ASC')
     ->fetchAll();
-// 首页最多展示3个
-$collections_home = array_slice($collections, 0, 3);
+// 首页通过横向滚动展示全部专题，避免专题过多撑高页面
+$collections_home = $collections;
 
 // ---- 所有分类（带文章计数） ----
 $categories = $pdo
@@ -614,6 +614,49 @@ if ($current_collection) $filter_title = '专题：' . $current_collection['titl
             padding-top: 4px;
         }
         .dark .article-no { color: #333; }
+
+        /* ---- 精选专题：横向滚动 ---- */
+        #collections-section .collections-track {
+            display: flex;
+            gap: 3rem;
+            overflow-x: auto;
+            overflow-y: hidden;
+            -webkit-overflow-scrolling: touch;
+            overscroll-behavior-x: contain;
+            scrollbar-width: none;
+            -ms-overflow-style: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #collections-section .collections-track::-webkit-scrollbar { display: none; }
+        #collections-section .collections-track.is-dragging { cursor: grabbing; }
+        #collections-section .collection-card {
+            flex: 0 0 calc((100% - 6rem) / 3);
+            min-width: 0;
+            -webkit-user-drag: none;
+        }
+        #collections-section .collection-card img { pointer-events: none; }
+        #collections-section .collection-card:focus-visible { outline: 1px solid currentColor; outline-offset: 4px; }
+        @media (hover: hover) {
+            #collections-section .collections-track { cursor: grab; }
+        }
+        @media (max-width: 1023px) {
+            #collections-section .collection-card { flex-basis: calc((100% - 3rem) / 2); }
+        }
+        @media (max-width: 767px) {
+            #collections-section .collections-track { gap: 0.75rem; }
+            #collections-section .collection-card { flex-basis: calc((100% - 1.5rem) / 3); }
+            #collections-section .collection-card > div:first-child { margin-bottom: 0.6rem; }
+            #collections-section .collection-card h3 { font-size: 0.82rem; margin-bottom: 0.3rem; line-height: 1.4; }
+            #collections-section .collection-card p {
+                font-size: 9px;
+                line-height: 1.5;
+                display: -webkit-box;
+                -webkit-line-clamp: 2;
+                -webkit-box-orient: vertical;
+                overflow: hidden;
+            }
+        }
 
         /* ---- hero 简介文字渐变特效（zyyo/text.html）----
            ① 铺一层渐变背景
@@ -1409,9 +1452,9 @@ html.dark { background-color: transparent !important; }
                 <h2 class="serif-cn text-2xl">精选专题</h2>
                 <span class="text-[10px] text-zinc-400 tracking-widest uppercase">Collections</span>
             </div>
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-12">
+            <div class="collections-track">
                 <?php foreach ($collections_home as $i => $col): ?>
-                <a href="?collection=<?= (int)$col['id'] ?>" class="reveal group cursor-pointer block" <?= $i > 0 ? 'style="transition-delay:' . ($i * 0.1) . 's;"' : '' ?>>
+                <a href="?collection=<?= (int)$col['id'] ?>" class="collection-card reveal group cursor-pointer block" <?= $i > 0 ? 'style="transition-delay:' . ($i * 0.1) . 's;"' : '' ?>>
                     <div class="aspect-[16/10] overflow-hidden bg-zinc-200 mb-6">
                         <?php if ($col['cover_url']): ?>
                         <img src="<?= h($col['cover_url']) ?>" alt="<?= h($col['title']) ?>"
@@ -1423,7 +1466,7 @@ html.dark { background-color: transparent !important; }
                 </a>
                 <?php endforeach; ?>
                 <?php if (empty($collections_home)): ?>
-                <p class="col-span-3 text-zinc-400 text-sm">暂无专题。</p>
+                <p class="text-zinc-400 text-sm">暂无专题。</p>
                 <?php endif; ?>
             </div>
         </div>
@@ -1981,6 +2024,165 @@ html.dark { background-color: transparent !important; }
         // 点击覆盖层边缘关闭
         postOverlay.addEventListener('click', e => { if (e.target === postOverlay) closePostOverlay(); });
 
+        // ---- 精选专题：横向滚动 + 自动缓慢滚动动画 ----
+        function initCollectionsSection(section) {
+            if (!section || section.dataset.collectionsInit === '1') return;
+            const track = section.querySelector('.collections-track');
+            if (!track) return;
+            const cards = Array.from(track.children).filter(el => el.classList.contains('collection-card'));
+            if (!cards.length) return;
+            section.dataset.collectionsInit = '1';
+
+            const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            const mobileQuery = window.matchMedia('(max-width: 767px)');
+            const isMobile = () => mobileQuery.matches;
+            const SPEED = 30; // px/s
+            let loopWidth = 0;
+            let scrollPos = 0;
+            let paused = false;
+            let pauseUntil = 0;
+            let visible = true;
+            let rafId = null;
+            let lastTs = 0;
+            let dragging = false;
+            let dragStartX = 0;
+            let dragStartLeft = 0;
+            let dragMoved = false;
+            let suppressClick = false;
+
+            function clearClones() {
+                track.querySelectorAll('[data-collection-clone]').forEach(el => el.remove());
+            }
+
+            function setupClones() {
+                if (!track.clientWidth) return; // 区域隐藏中，不做处理
+                const prevLeft = track.scrollLeft;
+                clearClones();
+                loopWidth = 0;
+
+                const originals = Array.from(track.children).filter(el => el.classList.contains('collection-card'));
+                if (originals.length < 2) return;
+                originals.forEach(el => el.classList.add('active'));
+                // 手机端不自动滚动，由用户手动横向滑动
+                if (isMobile()) { stop(); return; }
+                // 内容很少（未铺满容器）时不需要滚动动画
+                if (track.scrollWidth < track.clientWidth - 4) return;
+
+                const gap = parseFloat(getComputedStyle(track).columnGap) || 0;
+                const cycle = track.scrollWidth + gap; // 一轮（含尾部间距）的宽度
+                const sets = Math.max(1, Math.ceil((track.clientWidth + gap) / cycle));
+                for (let s = 0; s < sets; s++) {
+                    originals.forEach(el => {
+                        const clone = el.cloneNode(true);
+                        clone.dataset.collectionClone = '1';
+                        clone.setAttribute('aria-hidden', 'true');
+                        clone.classList.remove('reveal');
+                        clone.classList.add('active');
+                        clone.style.animationDelay = '';
+                        clone.style.transitionDelay = '';
+                        clone.querySelectorAll('[tabindex]').forEach(n => n.setAttribute('tabindex', '-1'));
+                        track.appendChild(clone);
+                    });
+                }
+                loopWidth = track.children[originals.length].offsetLeft - track.children[0].offsetLeft;
+                if (loopWidth > 0 && prevLeft > 0) track.scrollLeft = prevLeft % loopWidth;
+                scrollPos = track.scrollLeft;
+                if (visible) start();
+            }
+
+            function step(ts) {
+                if (!visible) { rafId = null; return; }
+                if (!lastTs) lastTs = ts;
+                const dt = Math.min(ts - lastTs, 100);
+                lastTs = ts;
+                const canAuto = !reduceMotion && loopWidth > 0 && !paused && !dragging
+                    && performance.now() >= pauseUntil && !document.hidden;
+                if (canAuto) {
+                    // 用浮点累积位置，避免单帧增量小于 1px 时被浏览器取整吞掉
+                    scrollPos += (SPEED * dt) / 1000;
+                    if (scrollPos >= loopWidth) scrollPos -= loopWidth;
+                    else if (scrollPos < 0) scrollPos += loopWidth;
+                    track.scrollLeft = scrollPos;
+                } else {
+                    scrollPos = track.scrollLeft;
+                }
+                rafId = requestAnimationFrame(step);
+            }
+            function start() { if (!isMobile() && rafId === null) { lastTs = 0; rafId = requestAnimationFrame(step); } }
+            function stop() { if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; } }
+
+            // 鼠标悬停 / 键盘聚焦时暂停，离开后恢复
+            track.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') paused = true; });
+            track.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') paused = false; });
+            track.addEventListener('focusin', () => { paused = true; });
+            track.addEventListener('focusout', e => { if (!track.contains(e.relatedTarget)) paused = false; });
+
+            // 用户滑动 / 滚轮 / 触摸后暂停自动滚动几秒
+            function pauseFor(ms) { pauseUntil = Math.max(pauseUntil, performance.now() + ms); }
+            track.addEventListener('wheel', () => pauseFor(2500), { passive: true });
+            track.addEventListener('touchstart', () => pauseFor(3500), { passive: true });
+            track.addEventListener('touchmove', () => pauseFor(3500), { passive: true });
+
+            // 桌面端鼠标拖拽横向滚动
+            track.addEventListener('pointerdown', e => {
+                if (e.pointerType !== 'mouse' || e.button !== 0) return;
+                dragging = true;
+                dragMoved = false;
+                dragStartX = e.clientX;
+                dragStartLeft = track.scrollLeft;
+                pauseFor(2000);
+            });
+            window.addEventListener('pointermove', e => {
+                if (!dragging || e.pointerType !== 'mouse') return;
+                const dx = e.clientX - dragStartX;
+                if (!dragMoved && Math.abs(dx) < 5) return;
+                dragMoved = true;
+                suppressClick = true;
+                track.classList.add('is-dragging');
+                track.scrollLeft = dragStartLeft - dx;
+                if (loopWidth > 0) {
+                    if (track.scrollLeft >= loopWidth) { dragStartLeft -= loopWidth; track.scrollLeft -= loopWidth; }
+                    else if (track.scrollLeft < 0) { dragStartLeft += loopWidth; track.scrollLeft += loopWidth; }
+                }
+            });
+            function endDrag(e) {
+                if (!dragging || (e && e.pointerType !== 'mouse')) return;
+                dragging = false;
+                track.classList.remove('is-dragging');
+                if (dragMoved) {
+                    pauseFor(3500);
+                    setTimeout(() => { suppressClick = false; }, 0);
+                }
+            }
+            window.addEventListener('pointerup', endDrag);
+            window.addEventListener('pointercancel', endDrag);
+            track.addEventListener('click', e => {
+                if (suppressClick) { e.preventDefault(); e.stopPropagation(); }
+            }, true);
+            track.addEventListener('dragstart', e => e.preventDefault());
+
+            // 仅在专题区域进入视口时播放动画
+            if ('IntersectionObserver' in window) {
+                const io = new IntersectionObserver(entries => {
+                    entries.forEach(entry => {
+                        visible = entry.isIntersecting;
+                        if (visible) start(); else stop();
+                    });
+                }, { threshold: 0.01 });
+                io.observe(section);
+            }
+
+            setupClones();
+            start();
+
+            let resizeTimer = null;
+            window.addEventListener('resize', () => {
+                clearTimeout(resizeTimer);
+                resizeTimer = setTimeout(setupClones, 150);
+            });
+        }
+        initCollectionsSection(document.getElementById('collections-section'));
+
         // ---- 筛选 & 分页：拦截所有 ?category / ?collection / ?page 链接，AJAX 刷新文章列表 ----
         const mainEl = document.querySelector('main');
 
@@ -2133,10 +2335,9 @@ html.dark { background-color: transparent !important; }
                     try {
                         const colResp = await fetch('api/collections.php');
                         const cols = await colResp.json();
-                        const top3 = cols.slice(0, 3);
-                        if (top3.length > 0) {
-                            const colItemsHtml = top3.map((col, i) => `
-                                <a href="?collection=${col.id}" class="reveal group cursor-pointer block" ${i > 0 ? `style="transition-delay:${i * 0.1}s;"` : ''}>
+                        if (cols.length > 0) {
+                            const colItemsHtml = cols.map((col, i) => `
+                                <a href="?collection=${col.id}" class="collection-card reveal group cursor-pointer block" ${i > 0 ? `style="transition-delay:${i * 0.1}s;"` : ''}>
                                     <div class="aspect-[16/10] overflow-hidden bg-zinc-200 mb-6">
                                         ${col.cover_url ? `<img src="${col.cover_url}" alt="${col.title}" class="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-105" loading="lazy">` : ''}
                                     </div>
@@ -2151,7 +2352,7 @@ html.dark { background-color: transparent !important; }
                                     <h2 class="serif-cn text-2xl">精选专题</h2>
                                     <span class="text-[10px] text-zinc-400 tracking-widest uppercase">Collections</span>
                                 </div>
-                                <div class="grid grid-cols-1 md:grid-cols-3 gap-12">${colItemsHtml}</div>
+                                <div class="collections-track">${colItemsHtml}</div>
                             </div>`;
                             csEl.style.opacity = '0';
                             csEl.style.transition = 'opacity 0.4s ease';
@@ -2163,6 +2364,7 @@ html.dark { background-color: transparent !important; }
                                 el.style.animationDelay = (i * 0.08) + 's';
                                 el.classList.add('active');
                             });
+                            initCollectionsSection(csEl);
 
                             requestAnimationFrame(() => { csEl.style.opacity = '1'; });
                         }
